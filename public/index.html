@@ -11,6 +11,7 @@
 <link rel="apple-touch-icon" href="/icon-180.png">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/player.css">
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/subs.css">
 <link rel="stylesheet" href="/emotes.css">
@@ -68,24 +69,7 @@
   <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-label="Details"></div>
 </div>
 
-<div class="player" id="player" hidden>
-  <div class="player-stage" id="player-stage">
-    <video id="video" playsinline controls disablepictureinpicture x-webkit-airplay="allow" preload="auto"></video>
-    <div id="scrub" hidden>
-      <input type="range" min="0" step="1" value="0" aria-label="Preview and seek">
-      <div id="scrub-tip" hidden><img alt="" hidden><output></output></div>
-    </div>
-    <div class="player-top">
-      <button class="icon-btn" id="player-close" aria-label="Back">←</button>
-      <div class="player-title"><strong id="player-title"></strong><span id="player-sub"></span></div>
-    </div>
-    <div class="player-msg" id="player-msg" hidden></div>
-    <button class="subs-chip" id="subs-chip" hidden>Black screen? Tap for plain subtitles</button>
-    <div class="react-layer" id="react-layer" aria-hidden="true"></div>
-    <div class="skip-wrap" id="skip-wrap" hidden></div>
-    <div class="next-up" id="next-up" hidden></div>
-  </div>
-</div>
+<div class="player" id="player" hidden></div>
 
 <div class="toast" id="toast" hidden></div>
 <script src="/focus.js"></script>
@@ -93,6 +77,7 @@
 <script src="/emotes.js"></script>
 <script src="/search-core.js"></script>
 <script src="/top-actions.js"></script>
+<script src="/player-core.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

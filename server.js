@@ -943,7 +943,7 @@ function barsOf(f) {
   return b && b.bottom > 0 ? { top: b.top, bottom: b.bottom } : undefined;
 }
 /** Kong (Dec 8 2026), X-Men on his iPhone: the subtitles sat in the black bar under the film. The iPhone's full-screen
- *  player and AirPlay don't run the page's placement (app.js placeCues), so for a video with bars inside the picture each
+ *  player and AirPlay don't run the page's placement (player-core.js placeCues), so for a video with bars inside the picture each
  *  cue that the file doesn't place itself gets its place written into the WebVTT: centred, its last line just above the
  *  film's bottom edge (about 6% of the height per line, as placeCues does). */
 function placeInFilm(text, bars) {
@@ -1058,7 +1058,7 @@ async function playPlan(f, q, ctx = HOME, client = '') {
   const caps = { hevc: flag(q.hevc), av1: flag(q.av1), eac3: flag(q.eac3), ac3: flag(q.ac3), flac: flag(q.flac), opus: flag(q.opus), maxbr: safeMaxBr, pick: flag(q.pick) };
   // The Samsung TV app (lib/tv.js) also plays MKVs as they are.
   if (flag(q.tv)) { caps.tv = true; caps.mkv = flag(q.mkv); }
-  // A device whose player found it can't show HEVC/AV1 above some height (public/app.js, picture check; an Android
+  // A device whose player found it can't show HEVC/AV1 above some height (public/player-core.js, picture check; an Android
   // tablet showed X-Men DOFP's 4K HEVC black) gets such files converted, to H.264 no taller than maxh.
   for (const k of ['hevc', 'av1']) {
     const lim = q[`${k}max`];
@@ -1647,6 +1647,7 @@ async function handle(req, res, ctx = HOME) { // eslint-disable-line complexity
   if (file.toLowerCase() === path.join(PUBLIC, 'index.html').toLowerCase()) {
     const s = stampedHtml(file, [
       ['/tokens.css', path.join(PUBLIC, 'tokens.css')],
+      ['/player.css', path.join(PUBLIC, 'player.css')],
       ['/style.css', path.join(PUBLIC, 'style.css')],
       ['/subs.css', path.join(PUBLIC, 'subs.css')],
       ['/emotes.css', path.join(PUBLIC, 'emotes.css')],
@@ -1655,6 +1656,7 @@ async function handle(req, res, ctx = HOME) { // eslint-disable-line complexity
       ['/emotes.js', path.join(PUBLIC, 'emotes.js')],
       ['/search-core.js', path.join(PUBLIC, 'search-core.js')],
       ['/top-actions.js', path.join(PUBLIC, 'top-actions.js')],
+      ['/player-core.js', path.join(PUBLIC, 'player-core.js')],
       ['/app.js', path.join(PUBLIC, 'app.js')],
     ], [['window.__hlsV', path.join(PUBLIC, 'vendor', 'hls.min.js')]]);
     return send(res, 200, s.buf, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', ETag: s.etag });
@@ -1910,7 +1912,7 @@ async function main() {
   warmImages(2e3);
   triggerWebp(5e3);
   // Pre-warm Brotli static bundles asynchronously so the very first outside visitor never pays compression latency
-  for (const rel of ['app.js', 'top-actions.js', 'style.css', 'focus.js', 'subs-core.js', 'subs.css', 'search-core.js', 'emotes.js', 'emotes.css', 'vendor/hls.min.js', 'party/room.js', 'party/room.css']) {
+  for (const rel of ['app.js', 'player-core.js', 'top-actions.js', 'player.css', 'style.css', 'focus.js', 'subs-core.js', 'subs.css', 'search-core.js', 'emotes.js', 'emotes.css', 'vendor/hls.min.js', 'party/room.js', 'party/room.css']) {
     const f = path.join(PUBLIC, rel);
     fs.promises.stat(f).then((st) => zippedFile(f, st, 'br')).catch(() => {});
   }

@@ -38,15 +38,6 @@ h1, h2, h3 { font-family: var(--display-face); min-width: 0; text-wrap: balance;
   *, *::after, *::before { animation: none !important; transition: none !important; scroll-behavior: auto !important }
 }
 
-#scrub { position: absolute; bottom: calc(max(var(--safe-bottom), var(--v-bottom, 0px)) + 48px); left: calc(var(--v-right, 0px) + 18px); right: calc(var(--v-right, 0px) + 18px); z-index: 4; transition: opacity .25s }
-#scrub input { display: block; width: 100%; height: 26px; margin: 0; accent-color: var(--accent); cursor: pointer; touch-action: none }
-#scrub-tip { position: absolute; bottom: 100%; transform: translateX(-50%); background: var(--ink); padding: 4px; border-radius: 10px; text-align: center; pointer-events: none; font-variant-numeric: tabular-nums }
-#scrub-tip img { width: min(190px,56vw); max-height: 24vh; object-fit: contain; border-radius: 6px }
-#scrub-tip img.stale { opacity: .45 }
-#scrub-tip output { display: block; padding: 4px 8px }
-.player.idle #scrub:not(:focus-within):not(:hover) { opacity: 0; pointer-events: none }
-#video:not(:fullscreen)::-webkit-media-controls-timeline { display: none }
-
 .host-nav { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; flex-wrap: wrap; justify-content: start; gap: 6px; padding: 10px var(--pad); border-bottom: 1px solid var(--edge) }
 /* Keep the bar still while a page grows tall enough to scroll, and keyboard focus out from under it. */
 html:has(> body > .host-nav) { scrollbar-gutter: stable; scroll-padding-top: 84px }

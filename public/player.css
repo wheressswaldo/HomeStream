@@ -1,0 +1,179 @@
+/* The video player (player-core.js). Loaded before style.css, which docks the Watch Party chat beside it. */
+.player { position: fixed; inset: 0; z-index: 60; background: #000; display: flex; flex-direction: row; overflow: hidden; }
+.player-stage { position: relative; z-index: 2; flex: 1; min-width: 0; min-height: 0; background: #000; display: flex; align-items: center; justify-content: center; }
+.player-stage video { width: 100%; height: 100%; max-width: 100%; max-height: 100%; object-fit: contain; background: #000; outline: 0; }
+.player-top {
+  position: absolute; inset: 0 0 auto 0; display: flex; align-items: center; gap: 12px;
+  padding: calc(var(--safe-top) + 10px) calc(env(safe-area-inset-right, 0px) + 14px) 24px calc(env(safe-area-inset-left, 0px) + 14px);
+  background: linear-gradient(to bottom, rgba(0,0,0,.75), rgba(0,0,0,0));
+  transition: opacity .4s; pointer-events: none;
+}
+.player-top > * { pointer-events: auto; }
+.player.idle .player-top { opacity: 0; }
+.player.idle .player-top > * { pointer-events: none; }
+.player-title { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.player-title strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.player-title span { color: #c8c8d0; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Buttons on the picture: round, no border, a dark see-through pill behind and a lighter circle under the pointer. */
+.icon-btn, .audio-btn, .pill { height: 40px; padding: 2px; border: 0; border-radius: 20px; background: rgba(0,0,0,.45); flex-shrink: 0; }
+.icon-btn { width: 40px; display: grid; place-items: center; }
+.pill button { width: 36px; height: 36px; padding: 0; border: 0; border-radius: 18px; background: none; color: #fff; display: grid; place-items: center; }
+.icon-btn, .audio-btn, .pill button { transition: background .15s; }
+.icon-btn:hover, .icon-btn:focus-visible, .audio-btn:hover, .audio-btn:focus-visible, .pill button:hover, .pill button:focus-visible { background: rgba(255,255,255,.25); }
+.pill button[aria-disabled="true"] { opacity: .45; cursor: default; }
+.player-msg {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: rgba(20,20,26,.9); padding: 16px 22px;
+  border-radius: 10px; max-width: 86vw; text-align: center; pointer-events: none;
+}
+/* Loading: no box, only a shadow so the ring and text stay readable on a bright picture. */
+.player-msg.busy { background: none; filter: drop-shadow(0 0 3px rgba(0,0,0,.6)); }
+/* Play or pause, shown for a moment where the spinner goes and at its size (player-core.js fades it). */
+.player-flash {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 2; width: 64px; height: 64px; border-radius: 50%;
+  display: grid; place-items: center; background: rgba(0,0,0,.5); color: #fff; opacity: 0; pointer-events: none;
+}
+.player-flash svg { width: 48px; height: 48px; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
+/* Android only, the first few times styled subtitles start: a way out if they hide the picture on that device. */
+.subs-chip {
+  position: absolute; left: 50%; top: calc(var(--safe-top) + 72px); transform: translateX(-50%); z-index: 2;
+  background: rgba(20,20,26,.92); background-clip: padding-box; color: #fff; border: 1px solid #62626e; border-radius: 999px;
+  padding: 10px 18px; font-size: 15px; font-weight: 600; white-space: nowrap;
+}
+.spinner { display: block; width: 64px; height: 64px; margin: 10px auto; animation: spin 1.6s linear infinite; }
+/* Each dash pair adds up to the circle's pathLength (100), so the arc wraps around without a jump. */
+.spinner circle { fill: none; stroke: #ddd; stroke-width: 6; stroke-dasharray: 75 25; animation: spinner-arc 1.4s ease-in-out infinite; }
+@keyframes spinner-arc {
+  0% { stroke-dasharray: 4 96; stroke-dashoffset: 0; }
+  50% { stroke-dasharray: 75 25; stroke-dashoffset: -15; }
+  100% { stroke-dasharray: 4 96; stroke-dashoffset: -100; }
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.next-up {
+  position: absolute; right: calc(env(safe-area-inset-right, 0px) + 20px); bottom: calc(var(--safe-bottom) + 92px); background: rgba(20,20,26,.92); border-radius: 10px;
+  padding: 12px 14px; display: flex; gap: 12px; align-items: center; max-width: 360px;
+}
+.next-up img { width: 120px; border-radius: 6px; }
+.next-up .btn { padding: 0 14px; min-height: 40px; font-size: 14px; }
+.next-up .next-in { font-size: 12px; color: #c8c8d0; }
+
+/* Skip Opening / Skip Recap / Next Episode floating button (right above the settings and full screen buttons) */
+.skip-wrap {
+  position: absolute; right: calc(env(safe-area-inset-right, 0px) + 20px); bottom: calc(var(--safe-bottom) + 92px); z-index: 4;
+  display: inline-flex; align-items: center; gap: 6px; animation: skipIn .22s ease;
+}
+.skip-btn {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 18px;
+  border-radius: 8px; border: 1px solid rgba(255,255,255,.32); background: rgba(18,18,24,.88);
+  backdrop-filter: blur(10px); color: #fff; font-size: 15px; font-weight: 700; letter-spacing: .01em;
+  box-shadow: 0 8px 24px rgba(0,0,0,.5); transition: background .15s, color .15s, transform .12s;
+}
+.skip-btn:hover, .skip-btn:focus-visible { background: #fff; color: #000; border-color: #fff; }
+.skip-btn:active { transform: scale(.97); }
+.skip-btn.primary { background: #fff; color: #000; border-color: #fff; }
+.skip-btn.primary:hover { background: #e8e8ee; }
+.skip-btn small { font-weight: 600; opacity: .72; font-size: 13px; }
+.skip-dismiss {
+  width: 36px; height: 36px; border-radius: 50%; border: 1px solid rgba(255,255,255,.2);
+  background: rgba(18,18,24,.78); color: #c8c8d0; display: grid; place-items: center; padding: 0;
+  transition: background .15s, color .15s;
+}
+.skip-dismiss:hover { background: rgba(44,44,56,.95); color: #fff; }
+@keyframes skipIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@media (max-width: 640px) {
+  .skip-wrap { right: calc(env(safe-area-inset-right, 0px) + 14px); bottom: calc(var(--safe-bottom) + 74px); }
+  .skip-btn { min-height: 40px; padding: 0 14px; font-size: 14px; }
+}
+
+/* Audio button and menu, for videos with more than one audio track (e.g. Japanese and English). */
+.audio-btn { max-width: 40vw; display: flex; align-items: center; gap: 6px; padding: 0 14px 0 11px; font-size: 14px; font-weight: 600; }
+.audio-btn svg { flex-shrink: 0; }
+.audio-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.audio-menu {
+  position: absolute; z-index: 3; top: calc(var(--safe-top) + 62px); right: 14px; min-width: 230px; max-width: min(340px, 92vw);
+  max-height: 65vh; overflow-y: auto; padding: 6px; background: rgba(20,20,26,.96); border: 1px solid rgba(255,255,255,.12);
+  border-radius: 12px; box-shadow: 0 12px 32px rgba(0,0,0,.5); backdrop-filter: blur(10px);
+}
+.audio-head { padding: 8px 10px 6px; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.audio-menu button {
+  display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 10px; border: 0; border-radius: 8px; background: none;
+  text-align: left; font-size: 15px;
+}
+.audio-menu button:hover, .audio-menu button:focus-visible { background: rgba(255,255,255,.1); }
+.audio-menu .tick { width: 16px; flex-shrink: 0; font-weight: 700; }
+.audio-name { display: flex; flex-direction: column; font-weight: 600; }
+.audio-name small {
+  margin-top: 2px; font-size: 12px; font-weight: 400; color: var(--muted);
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+}
+
+/* Subtitles button and menu (tick up to two languages; Kong, Dec 14 2026). Same look as Audio, with tick boxes. */
+.audio-menu .box {
+  width: 20px; height: 20px; flex-shrink: 0; margin-top: 1px; border: 2px solid #b9b9c6; border-radius: 5px; display: flex;
+  align-items: center; justify-content: center; font-size: 13px; font-weight: 800; line-height: 1; color: #000;
+}
+.audio-menu .box.on { background: #fff; border-color: #fff; }
+.subs-menu .tick, .settings-menu .tick { width: 20px; text-align: center; }
+.subs-menu button[aria-disabled="true"] { opacity: .5; }
+.subs-hint { text-transform: none; letter-spacing: 0; font-weight: 600; }
+@media (max-width: 480px) { .subs-btn span, .wp-pbtn span { display: none; } .subs-btn, .wp-pbtn { padding: 0 12px; } }
+
+/* Control bar: the seek bar, then play, volume and time on the left, settings and full screen on the right. */
+.player-bar {
+  position: absolute; inset: auto 0 0 0; z-index: 4; transition: opacity .25s; user-select: none; -webkit-user-select: none;
+  padding: 0 calc(env(safe-area-inset-right, 0px) + 14px) calc(var(--safe-bottom) + 10px) calc(env(safe-area-inset-left, 0px) + 14px);
+}
+.player-bar::before { content: ""; position: absolute; inset: -50px 0 0 0; z-index: -1; pointer-events: none; background: linear-gradient(to top, rgba(0,0,0,.7), rgba(0,0,0,0)); }
+.player.idle .player-bar { opacity: 0; pointer-events: none; }
+.player.idle .player-stage { cursor: none; }
+.player:not(.idle) video::-webkit-media-text-track-container { transform: translateY(var(--lift, 0)); }
+.bar-row { display: flex; align-items: center; gap: 8px; }
+.bar-gap { flex: 1; }
+.pill { display: flex; align-items: center; }
+.bar-time { padding: 0 14px; font-size: 14px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.volume-slide { display: flex; align-items: center; width: 0; overflow: hidden; transition: width .18s; }
+.volume-slide input { --level: 100%; appearance: none; -webkit-appearance: none; width: 72px; height: 20px; margin: 0 6px; flex-shrink: 0; background: none; cursor: pointer; }
+.volume-slide input::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, #fff var(--level), rgba(255,255,255,.28) 0); }
+.volume-slide input::-moz-range-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, #fff var(--level), rgba(255,255,255,.28) 0); }
+.volume-slide input::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; margin-top: -4px; border-radius: 50%; background: #fff; }
+.volume-slide input::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: #fff; }
+/* Phones have volume keys, and an iPhone ignores the page's volume. */
+@media (hover: hover) { .bar-volume:hover .volume-slide, .bar-volume:has(:focus-visible) .volume-slide { width: 84px; } }
+
+.seek { position: relative; height: 24px; margin-bottom: 4px; cursor: pointer; touch-action: none; }
+.seek::before, .seek-ahead, .seek-done { content: ""; position: absolute; left: 0; top: 50%; height: 4px; border-radius: 3px; transform: translateY(-50%); transition: height .12s; }
+.seek::before { width: 100%; background: rgba(255,255,255,.28); }
+.seek-ahead { width: var(--ahead, 0%); background: rgba(255,255,255,.4); }
+.seek-done { width: var(--at, 0%); background: var(--accent); }
+.seek-knob { position: absolute; left: var(--at, 0%); top: 50%; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); transform: translate(-50%, -50%); transition: transform .12s; }
+.seek:not(.locked):is(:hover, :focus-within)::before, .seek:not(.locked):is(:hover, :focus-within) :is(.seek-ahead, .seek-done) { height: 6px; }
+.seek:not(.locked):is(:hover, :focus-within) .seek-knob { transform: translate(-50%, -50%) scale(1.2); }
+.seek:has(:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+.seek.locked { cursor: default; }
+.seek.locked .seek-knob { display: none; }
+/* For keyboards and screen readers only: the strip around it follows the pointer (player-core.js). */
+.seek input { position: absolute; inset: 0; width: 100%; margin: 0; opacity: 0; pointer-events: none; }
+#scrub-tip { position: absolute; bottom: 100%; transform: translateX(-50%); background: var(--ink); padding: 4px; border-radius: 10px; text-align: center; pointer-events: none; font-variant-numeric: tabular-nums; }
+#scrub-tip img { width: min(190px, 56vw); max-height: 24vh; object-fit: contain; border-radius: 6px; }
+#scrub-tip img.stale { opacity: .45; }
+#scrub-tip output { display: block; padding: 4px 8px; }
+.settings-menu { top: auto; bottom: calc(var(--safe-bottom) + 58px); right: calc(env(safe-area-inset-right, 0px) + 14px); min-width: 190px; z-index: 5; }
+
+/* Watch Party floating reactions rising smoothly through the middle of the video (GPU compositor-only glide) */
+.react-layer { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 3; }
+.react-pop {
+  position: absolute; top: 76%; display: flex; flex-direction: column; align-items: center; gap: 3px;
+  will-change: transform, opacity; contain: layout style; backface-visibility: hidden;
+  animation: reactFloat 3.2s linear forwards;
+}
+.react-pop .re { font-size: 38px; line-height: 1; }
+.react-pop .rn {
+  font-size: 11.5px; font-weight: 700; color: #fff; background: rgba(12,12,18,.82);
+  padding: 2px 8px; border-radius: 999px; white-space: nowrap;
+}
+.react-pop.host .rn { background: rgba(255,90,60,.9); color: #000; }
+@keyframes reactFloat {
+  0% { opacity: 0; transform: translate3d(-50%, 0, 0); }
+  8% { opacity: 1; }
+  84% { opacity: 1; }
+  100% { opacity: 0; transform: translate3d(calc(-50% + var(--dx, 0px)), -56vh, 0); }
+}

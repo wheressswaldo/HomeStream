@@ -6,7 +6,7 @@ const path = require('path');
 
 global.window = {};
 require('../public/subs-core.js');
-const { frameTime, readChoices, saveChoice, stepVolume, subsToRestore } = global.window.HSSubs;
+const { episodesToQueue, versionIds, queueNext, frameTime, readChoices, saveChoice, stepVolume, subsToRestore } = global.window.HSSubs;
 
 test('volume keys move in 5% steps, stay within range, and only up unmutes', () => {
   const video = { volume: 0.98, muted: false };
@@ -271,4 +271,29 @@ test('Watch Party guests have volume, mute, subtitle, full screen and Esc keys',
   S.entered = false; press('c');
   assert.deepEqual(did(), []);
   assert.deepEqual([video.paused, video.muted, video.volume, video.playbackRate, video.currentTime], [true, true, 0.5, 1, 100]);
+});
+
+test('Queue unwatched takes one version of each episode, and none of one that is watched, queued or playing', () => {
+  const ep = (id, episode, progress) => ({ id, season: 1, episode, progress });
+  const eps = [ep('1hd', 1), ep('1uhd', 1), ep('2hd', 2), ep('2uhd', 2, { finished: true }), ep('3', 3, { position: 60, finished: false })];
+  assert.deepEqual(episodesToQueue(eps, new Set(), null), ['1hd', '3']);
+  for (const playing of ['1hd', '1uhd']) assert.deepEqual(episodesToQueue(eps, new Set(), playing), ['3']);
+  assert.deepEqual(episodesToQueue(eps, new Set(['1uhd']), null), ['1uhd', '3']);
+  assert.deepEqual(episodesToQueue(eps.slice(0, 2), new Set(), '1uhd'), []);
+});
+
+test('the queue plays the entry below, watched or not, and passes over missing files', () => {
+  const [playing, watched, missing] = [{ playing: true }, { watched: true }, { missing: true }];
+  assert.equal(queueNext([{}, playing, missing, watched, {}]), watched);
+  assert.equal(queueNext([{}, playing]), null);
+  const next = {};
+  assert.equal(queueNext([watched, missing, next]), next); // the playing entry was removed
+  assert.equal(queueNext([watched]), null);
+});
+
+test('versions of an episode have its number and about its length', () => {
+  const ep = (id, season, episode, duration) => ({ id, season, episode, duration });
+  const eps = [ep('hd', 1, 1, 1400), ep('uhd', 1, 1, 1420), ep('double', 1, 1, 2800), ep('2', 1, 2, 1400), ep('s2', 2, 1, 1400)];
+  assert.deepEqual(versionIds(eps, 'uhd'), ['hd', 'uhd']);
+  assert.deepEqual(versionIds(eps, 'double'), ['double']);
 });

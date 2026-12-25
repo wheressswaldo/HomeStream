@@ -612,7 +612,13 @@ select option { background: var(--bg-2); color: var(--text); }
 .wp-people { display: flex; flex-direction: column; gap: 2px; }
 .wp-person { display: flex; align-items: center; gap: 10px; min-height: 40px; }
 .wp-person span { font-weight: 600; }
+.wp-qname { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .wp-person small { color: var(--muted); flex: 1; }
+.wp-qwatched .wp-qname { color: var(--muted); }
+.wp-qplaying { background: rgba(255,255,255,.1); box-shadow: inset 3px 0 var(--accent); border-radius: 6px; }
+.wp-qdragged { background: var(--bg-3); opacity: .7; }
+.wp-qgrip { flex: none; width: 32px; height: 40px; margin-right: -6px; display: grid; place-items: center; background: none; border: 0; color: var(--muted); cursor: grab; touch-action: none; }
+.wp-qmissing .wp-qname, .wp-qmissing small { color: #ff5c5c; }
 .wp-log { height: 220px; overflow-y: auto; padding: 8px 6px; background: #0f0f15; border: 1px solid #262633; border-radius: 8px; display: flex; flex-direction: column; gap: 1px; font-size: 13.5px; }
 .wp-msg { overflow-wrap: anywhere; line-height: 22px; padding: 3px 6px; border-radius: 4px; transition: opacity .15s ease; }
 .wp-msg:hover { background: rgba(255,255,255,.04); }
@@ -646,6 +652,12 @@ select option { background: var(--bg-2); color: var(--text); }
 .wp-ptitle { font-size: 13px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #e6e6ee; }
 .wp-phbtn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 32px; height: 32px; padding: 0 7px; border: 0; border-radius: 7px; background: transparent; color: #c8c8d6; font-size: 12.5px; font-weight: 700; transition: background .14s, color .14s; }
 .wp-phbtn:hover, .wp-phbtn.active { background: rgba(255,255,255,.12); color: #fff; }
+.wp-pqueue { flex-shrink: 0; max-height: 50%; padding: 0 6px 6px; border-bottom: 1px solid #262633; font-size: 13.5px; }
+.wp-pqueue h3 { font-size: 13.5px; }
+#wp-queue { max-height: 220px; margin-top: 18px; } /* as tall as the chat box below it */
+.wp-pqueue, #wp-queue { overflow-y: auto; scrollbar-width: thin; scrollbar-color: #5a5a6b transparent; }
+.wp-pqueue h3, #wp-queue h3 { position: sticky; top: 0; margin: 0; padding: 4px 0; background: var(--bg-2); }
+.wp-pqueue h3 .linkish, .party h3 .linkish { margin-left: 8px; font-weight: 400; }
 .wp-pusers { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 4px; display: flex; flex-direction: column; gap: 2px; }
 .wp-pu-head { font-size: 13px; font-weight: 700; color: #fff; padding: 4px 6px 8px; border-bottom: 1px solid #262633; margin-bottom: 4px; }
 .wp-pu-sec { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: 8px 6px 3px; }

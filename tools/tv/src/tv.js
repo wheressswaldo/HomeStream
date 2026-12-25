@@ -1564,7 +1564,7 @@ function nextEpisode(item, file) {
   if (!item || item.type !== 'show' || !file) return null;
   const eps = allEpisodes(item);
   const i = eps.map((e) => e.id).indexOf(file.id);
-  const n = i >= 0 ? eps[i + 1] : null;
+  const n = i >= 0 ? eps.slice(i + 1).filter((e) => e.season !== file.season || e.episode !== file.episode)[0] : null; // not another version
   return n && (n.season > 0 || file.season === 0) ? n : null;
 }
 function playNext() {

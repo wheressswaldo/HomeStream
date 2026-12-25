@@ -375,7 +375,7 @@ function img(name) { return name ? `/img/${encodeURIComponent(name)}` : null; }
 function bestFile(files) {
   return files.slice().sort((a, b) => (b.probe.video.width * b.probe.video.height) - (a.probe.video.width * a.probe.video.height) || b.size - a.size)[0];
 }
-function progressOf(fileId) { return lib.progress[fileId] || null; }
+function progressOf(fileId) { return lib.sharedProgress(fileId, (id) => lib.progress[id]); }
 
 // Specials (season 0) come after the regular seasons, like on Netflix.
 const seasonOrder = (n) => (n === 0 ? 1e6 : n);
@@ -398,14 +398,14 @@ function resumeFromPrepared(type, best, eps, progressOf, movieFiles) {
   let last = null; let lastIdx = -1;
   for (let i = 0; i < eps.length; i++) {
     const p = progressOf(eps[i].id);
-    if (p && (!last || p.updatedAt > last.updatedAt)) { last = p; lastIdx = i; }
+    if (p && (!last || p.updatedAt > last.updatedAt)) { last = p; lastIdx = eps.findIndex((e) => e.id === p.fileId); }
   }
   if (!last) return null;
   const ep = eps[lastIdx];
   if (!last.finished && last.position > 30) {
     return { fileId: ep.id, position: last.position, duration: last.duration, updatedAt: last.updatedAt, label: `S${ep.parsed.season}:E${ep.parsed.episode}` };
   }
-  const next = eps[lastIdx + 1];
+  const next = eps.slice(lastIdx + 1).find((e) => e.parsed.season !== ep.parsed.season || e.parsed.episode !== ep.parsed.episode); // not another version
   if (last.finished && next && !(progressOf(next.id) || {}).finished) {
     return { fileId: next.id, position: 0, duration: next.probe.duration, updatedAt: last.updatedAt, label: `Next: S${next.parsed.season}:E${next.parsed.episode}`, next: true };
   }
@@ -492,13 +492,14 @@ function buildStaticRows(items) {
 const progressFor = (ctx) => {
   const wk = watchKey(ctx);
   if (!wk) return progressOf;
-  return (id) => {
+  const own = (id) => {
     const cur = remote.progressOf(wk, id);
     if (cur) return cur;
     const olds = lib.movedFrom(id);
     if (olds) for (const old of olds) { const p = remote.progressOf(wk, old); if (p) return p; }
     return null;
   };
+  return (id) => lib.sharedProgress(id, own);
 };
 
 // Cached library view: static item summaries and category/MCU rows rebuild only when lib.version changes;
@@ -1426,7 +1427,8 @@ async function handle(req, res, ctx = HOME) { // eslint-disable-line complexity
         return send(res, 200, { ok: true });
       }
       if (typeof body.watched === 'boolean') {
-        const files = [...new Set((Array.isArray(body.fileIds) ? body.fileIds : []).slice(0, 5000).map((id) => lib.file(String(id))))].filter((f) => f && f.probe);
+        const asked = (Array.isArray(body.fileIds) ? body.fileIds : []).slice(0, 5000).map((id) => lib.file(String(id))).filter((f) => f && f.probe);
+        const files = [...new Set(asked.flatMap((f) => lib.versionsOf(f)))]; // an episode's versions share one place
         if (!files.length) return send(res, 404, { error: 'Title not found' });
         if (isGuestUser) remote.markWatched(watchKey(ctx), files, body.watched);
         else { lib.markWatched(files, body.watched); pushLibrary(); }

@@ -15,7 +15,7 @@
     token: store.sget('hs.party.tok') || '', // real users hold a token; guests hold a cookie
     since: 0, partyId: '', clockOff: 0, clockRtt: Infinity, data: null, fileId: null, plan: null, offset: 0, ready: false, loading: false, noDirect: new Set(), noWhole: new Set(), noPickAudio: new Set(),
     audio: null, audioFile: null, planGen: 0, pending: [], chatCid: 0, chatInited: false, localReacts: [],
-    entered: false, ended: false, unread: 0, lastReload: 0, lastSeekAt: 0, failedFile: null, primed: false, retried: false, es: null, esOpen: false, esRetry: null, esBackoff: 0, planCtl: null, peopleSig: '', lastBanner: '',
+    entered: false, ended: false, unread: 0, lastReload: 0, lastSeekAt: 0, failedFile: null, primed: false, retried: false, es: null, esOpen: false, esRetry: null, esBackoff: 0, planCtl: null, peopleSig: '', queueSig: '', lastBanner: '',
     clockTimer: null, syncTimer: null, idleTimer: null, toastTimer: null,
   };
 
@@ -244,6 +244,21 @@
       $('#people-n').textContent = d.people.length;
       const spn = $('#side-people-n'); if (spn) spn.textContent = d.people.length;
       renderPeople(d.people);
+    }
+    const qSig = JSON.stringify(d.queue);
+    if (qSig !== S.queueSig) {
+      S.queueSig = qSig;
+      $('#queue').hidden = !d.queue.length;
+      $('#queue-list').replaceChildren(...d.queue.map((q) => {
+        const li = document.createElement('li'); li.textContent = `${q.title}${q.sub ? ` · ${q.sub}` : ''}${q.missing ? ' · File missing' : ''}${q.watched ? ' · ✓ Watched' : ''}${q.playing ? ' · Playing' : ''}`;
+        li.className = ['missing', 'watched', 'playing'].filter((k) => q[k]).join(' '); return li;
+      }));
+    }
+    const now = $('#queue-list .playing'); const nowId = now ? d.queue.find((q) => q.playing).id : null;
+    if (!now) S.queueNow = null;
+    else if ($('#queue').clientHeight && nowId !== S.queueNow) { // bring what plays into view, also when the chat is opened later
+      S.queueNow = nowId;
+      $('#queue').scrollTop += now.getBoundingClientRect().top - $('#queue').getBoundingClientRect().top - 40;
     }
     addChat(d.chat || []);
     if (!st) { $('#wait').hidden = false; $('#spin').hidden = true; $('#wait-text').textContent = `Waiting for ${d.host} to play something…`; if (S.fileId) stopVideo(); }

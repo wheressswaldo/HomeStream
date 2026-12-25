@@ -171,6 +171,7 @@ Media/
   - Shows tagged as Japanese animation on TMDB appear in the **Anime** tab. Anime films stay under **Movies**.
   - Browse shows **Movies**, **TV Shows**, and **Anime** (with matching tabs on Samsung TV).
   - Multiple files for the same movie (e.g., 4K HDR + 1080p) appear as selectable **Versions** on the movie's details page.
+  - Multiple files for the same episode (same show, season, and episode number, with lengths within 5%) share one watch position and watched mark per profile. Movie versions keep their own.
 - **External Sidecar Subtitles:**
   - Supported formats: `.srt`, `.vtt`, `.ass`, `.ssa`.
   - Place in the same folder with the exact video stem plus language code:
@@ -214,6 +215,7 @@ Follow the restart checks in [AGENTS.md](../AGENTS.md#critical-rules) (rule 2). 
 
 ### Watch Party Workflow
 - **Host:** Click **Watch Party** (top-right) → **Start a Watch Party** → copy the invite link (or let signed-in users click **Join** on the `Active Watch Party` banner) → play any movie or episode normally.
+- **Queue:** The host adds titles from their details pages (up to 20), or a show's unwatched episodes at once. It is kept in memory and ends with the party or a server restart. `POST /api/party/queue` is host-only: `{title, files: [{fileId, sub}]}` adds in that order and returns `{added}`, `{remove: id}` removes, `{move: id, before: id}` moves one above another (`before: 0`: to the end), `{take: id}` names the entry about to play and returns its file's current `{fileId, itemKey}` (or `{missing: true}` when the file isn't there), and `{clear: true}` empties it. Files already waiting are not added twice; they move in line with the rest until the host has moved an entry, and after that they stay put. The title that is playing is not added, and nothing joins above its entry. When the host starts a title, its entry (in any version) becomes the playing one; a title without an entry is added at the top, even past the 20, or below when a show goes on with its next episode at the end of the queue. The host's player goes down the list, playing watched entries too. Played entries stay and count toward the 20, with `playing: true` during playback and `watched: true` from the point where the library counts a video as watched. Entries whose file is missing are marked `missing: true`, checked every few seconds, and the host's player passes over them. Guests receive only the names and these marks.
 - **Viewers:** Open the invite URL (`/party/<token>`) or `/party`, pick a name, tap **Enter**. Playback syncs to sub-second accuracy over Server-Sent Events (`/api/party/events`) with automatic drift correction, individual audio/dual-subtitle selection, docked Twitch/Kick-style Stream Chat, 7TV animated emotes, and toggleable floating reactions.
 - **Samsung TVs:** Open the TV app and select the `Active Watch Party` row to join in sync with floating chat/emote overlays.
 

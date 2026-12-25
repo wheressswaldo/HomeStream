@@ -306,7 +306,7 @@
     return closed;
   }
   document.addEventListener('click', (e) => {
-    if (e.target && e.target.closest && e.target.closest('.em-picker,.em-trigger,.em-ac,#react-btn,#wp-rbtn')) return;
+    if (e.target && e.target.closest && e.target.closest('.em-picker,.em-trigger,.em-ac,#wp-rbtn')) return;
     closeAllPickers(null);
   });
   document.addEventListener('keydown', (e) => {
@@ -467,7 +467,7 @@
       renderGrid();
       if (placement === 'above') {
         const rect = hostEl.getBoundingClientRect();
-        const clip = hostEl.closest('.wp-pchat, .side');
+        const clip = hostEl.closest('.wp-pchat');
         const topBound = clip ? Math.max(8, clip.getBoundingClientRect().top + 8) : 8;
         const avail = Math.floor(rect.top - topBound - 12);
         pop.style.maxHeight = `${Math.max(160, Math.min(360, avail > 0 ? avail : 360))}px`;
@@ -822,6 +822,7 @@
     parse,
     renderText,
     formatTime,
+    hue,
     spawnChatOverlay,
     noteUsedFromText,
     attachInput,

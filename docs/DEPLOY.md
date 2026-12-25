@@ -214,7 +214,7 @@ Follow the restart checks in [AGENTS.md](../AGENTS.md#critical-rules) (rule 2). 
 
 ### Watch Party Workflow
 - **Host:** Click **Watch Party** (top-right) → **Start a Watch Party** → copy the invite link (or let signed-in users click **Join** on the `Active Watch Party` banner) → play any movie or episode normally.
-- **Viewers:** Open the invite URL (`/party/<token>`) or `/party`, pick a name, tap **Enter**. Playback syncs to sub-second accuracy over Server-Sent Events (`/api/party/events`) with automatic drift correction, individual audio/dual-subtitle selection, docked Twitch/Kick-style Stream Chat, 7TV animated emotes, and toggleable floating reactions.
+- **Viewers:** Open the invite URL (`/party/<token>`) or `/party`, pick a name, tap **Enter**. Playback syncs to sub-second accuracy over Server-Sent Events (`/api/party/events`) with automatic drift correction, individual audio/dual-subtitle selection, docked Twitch/Kick-style Stream Chat, 7TV animated emotes, and toggleable floating reactions. Viewers get the host's player with the playback controls locked.
 - **Samsung TVs:** Open the TV app and select the `Active Watch Party` row to join in sync with floating chat/emote overlays.
 
 ### Deploying the Samsung Tizen TV App

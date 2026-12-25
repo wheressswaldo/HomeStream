@@ -1201,14 +1201,11 @@ async function planResponse(fileId, q, ctx, ip) {
   }
 }
 
-/** The Watch Party's pages (public/party/): the room, an invite link's page, and the room's script, style and hls.js. */
+/** The Watch Party's pages (public/party/): the room, an invite link's page, and the files the room uses. */
 function serveParty(req, res, name, q = {}) {
-  const FILES = {
-    'tokens.css': path.join('..', 'tokens.css'),
-    'room.js': 'room.js', 'room.css': 'room.css', 'hls.min.js': path.join('..', 'vendor', 'hls.min.js'),
-    'focus.js': path.join('..', 'focus.js'), 'subs-core.js': path.join('..', 'subs-core.js'), 'subs.css': path.join('..', 'subs.css'),
-    'emotes.js': path.join('..', 'emotes.js'), 'emotes.css': path.join('..', 'emotes.css'),
-  };
+  // Besides the emotes and icons, these are all an invite guest can load from public/.
+  const FILES = { 'room.js': 'room.js', 'room.css': 'room.css', 'hls.min.js': path.join('..', 'vendor', 'hls.min.js') };
+  for (const f of ['tokens.css', 'accent.js', 'player-core.js', 'player.css', 'party-chat.js', 'party-chat.css', 'focus.js', 'subs-core.js', 'subs.css', 'emotes.js', 'emotes.css']) FILES[f] = path.join('..', f);
   if (name && Object.hasOwn(FILES, name)) {
     const file = path.join(PUBLIC, 'party', FILES[name]);
     const cache = q.v && q.v === assetVer(file) ? 'public, max-age=31536000, immutable' : 'no-cache';
@@ -1219,16 +1216,7 @@ function serveParty(req, res, name, q = {}) {
   const full = path.join(PUBLIC, 'party', page);
   try {
     if (page === 'room.html') {
-      const s = stampedHtml(full, [
-        ['/party/tokens.css', path.join(PUBLIC, 'tokens.css')],
-        ['/party/room.css', path.join(PUBLIC, 'party', 'room.css')],
-        ['/party/subs.css', path.join(PUBLIC, 'subs.css')],
-        ['/party/emotes.css', path.join(PUBLIC, 'emotes.css')],
-        ['/party/focus.js', path.join(PUBLIC, 'focus.js')],
-        ['/party/subs-core.js', path.join(PUBLIC, 'subs-core.js')],
-        ['/party/emotes.js', path.join(PUBLIC, 'emotes.js')],
-        ['/party/room.js', path.join(PUBLIC, 'party', 'room.js')],
-      ], [['window.__hlsV', path.join(PUBLIC, 'vendor', 'hls.min.js')]]);
+      const s = stampedHtml(full, Object.entries(FILES).map(([f, rel]) => [`/party/${f}`, path.join(PUBLIC, 'party', rel)]), [['window.__hlsV', path.join(PUBLIC, 'vendor', 'hls.min.js')]]);
       return send(res, 200, s.buf, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', ETag: s.etag, 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex, nofollow' });
     }
     const html = fs.readFileSync(full, 'utf8');
@@ -1648,6 +1636,7 @@ async function handle(req, res, ctx = HOME) { // eslint-disable-line complexity
     const s = stampedHtml(file, [
       ['/tokens.css', path.join(PUBLIC, 'tokens.css')],
       ['/player.css', path.join(PUBLIC, 'player.css')],
+      ['/party-chat.css', path.join(PUBLIC, 'party-chat.css')],
       ['/style.css', path.join(PUBLIC, 'style.css')],
       ['/subs.css', path.join(PUBLIC, 'subs.css')],
       ['/emotes.css', path.join(PUBLIC, 'emotes.css')],
@@ -1657,6 +1646,7 @@ async function handle(req, res, ctx = HOME) { // eslint-disable-line complexity
       ['/search-core.js', path.join(PUBLIC, 'search-core.js')],
       ['/top-actions.js', path.join(PUBLIC, 'top-actions.js')],
       ['/player-core.js', path.join(PUBLIC, 'player-core.js')],
+      ['/party-chat.js', path.join(PUBLIC, 'party-chat.js')],
       ['/app.js', path.join(PUBLIC, 'app.js')],
     ], [['window.__hlsV', path.join(PUBLIC, 'vendor', 'hls.min.js')]]);
     return send(res, 200, s.buf, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', ETag: s.etag });
@@ -1912,7 +1902,7 @@ async function main() {
   warmImages(2e3);
   triggerWebp(5e3);
   // Pre-warm Brotli static bundles asynchronously so the very first outside visitor never pays compression latency
-  for (const rel of ['app.js', 'player-core.js', 'top-actions.js', 'player.css', 'style.css', 'focus.js', 'subs-core.js', 'subs.css', 'search-core.js', 'emotes.js', 'emotes.css', 'vendor/hls.min.js', 'party/room.js', 'party/room.css']) {
+  for (const rel of ['app.js', 'player-core.js', 'party-chat.js', 'top-actions.js', 'player.css', 'party-chat.css', 'style.css', 'focus.js', 'subs-core.js', 'subs.css', 'search-core.js', 'emotes.js', 'emotes.css', 'vendor/hls.min.js', 'party/room.js', 'party/room.css']) {
     const f = path.join(PUBLIC, rel);
     fs.promises.stat(f).then((st) => zippedFile(f, st, 'br')).catch(() => {});
   }

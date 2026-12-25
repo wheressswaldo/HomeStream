@@ -64,14 +64,15 @@ test('frame keys stop at the first and before the last picture, and assume 24 fp
 
 // The pages' own key handlers, cut out of their scripts (which export nothing) and run against a stand-in page. Moving
 // the lines named here means updating these markers.
-function run(file, parts, scope) {
+/** result: what to return from it. */
+function run(file, parts, scope, result = 'null') {
   const code = fs.readFileSync(path.join(__dirname, '..', 'public', file), 'utf8').replace(/\r\n/g, '\n');
   const cut = parts.map(([from, to]) => {
     const start = code.indexOf(from), end = code.indexOf(to, start);
     assert.ok(start >= 0 && end > start, `${file}: "${from}" not found`);
     return code.slice(start, end);
   });
-  new Function(...Object.keys(scope), cut.join('\n'))(...Object.values(scope));
+  return new Function(...Object.keys(scope), `${cut.join('\n')}\nreturn ${result};`)(...Object.values(scope));
 }
 function events() {
   const list = [];
@@ -276,27 +277,35 @@ test('a mouse click on the picture plays and pauses; a tap does not', () => {
   click('mouse'); assert.equal(video.paused, true);
 });
 
-test('Watch Party guests have volume, mute, subtitle, full screen and Esc keys', () => {
-  const calls = [], video = fakeVideo(), document = events();
-  const menu = { hidden: true }, amenu = { hidden: true }, S = { entered: true, ended: false };
-  const note = (name) => (...args) => { calls.push([name, ...args].join(' ')); };
-  run('party/room.js', [["document.addEventListener('keydown', (e) => {\n    if (!S.entered", "document.addEventListener('visibilitychange'"]], {
-    document, video, S, menu, amenu, quickPicker: null, quickOpen: () => false, HSSubs: global.window.HSSubs,
-    wakeControls() {}, syncMute: note('syncMute'), showToast: note('toast'), flipSubs: note('flipSubs'), toggleFs: note('toggleFs'),
-  });
-  const press = presser(document), did = () => calls.splice(0);
+test('only the host may control the video and remove people', () => {
+  require('../public/party-chat.js');
+  const { may } = global.window.HSPartyChat;
+  assert.deepEqual(may('host'), { control: true, remove: true });
+  for (const kind of ['member', 'guest', undefined]) assert.deepEqual(may(kind), { control: false, remove: false }, kind);
+});
 
-  assert.equal(press('ArrowUp').prevented, true); assert.deepEqual(did(), ['toast Volume 55%', 'syncMute']);
-  press('ArrowDown', { repeat: true }); assert.deepEqual(did(), ['toast Volume 50%', 'syncMute']);
-  press('m'); assert.equal(video.muted, true); assert.deepEqual(did(), ['syncMute']);
-  press('c'); press('F'); assert.deepEqual(did(), ['flipSubs', 'toggleFs']);
-  amenu.hidden = false; press('Escape'); assert.equal(amenu.hidden, true);
+test('the server hands guests every file the Watch Party room loads', () => {
+  const read = (...file) => fs.readFileSync(path.join(__dirname, '..', ...file), 'utf8');
+  const server = read('server.js'), list = server.slice(server.indexOf('function serveParty('), server.indexOf('if (name && Object.hasOwn(FILES'));
+  const files = [...read('public', 'party', 'room.html').matchAll(/"\/party\/([\w.-]+)"/g)].map((m) => m[1]);
+  assert.ok(files.length > 5);
+  for (const file of files) assert.ok(list.includes(`'${file}'`), file);
+});
 
-  for (const key of ['m', 'c', 'f']) press(key, { repeat: true });
-  for (const key of ['m', 'c', 'f', 'ArrowUp']) { press(key, { ctrlKey: true }); press(key, { target: element('input') }); }
-  assert.equal(press('ArrowUp', { target: element('div', { inside: '#log' }) }).prevented, false);
-  for (const key of [' ', 'k', 'ArrowRight', '>', '.']) press(key); // the host decides these
-  S.entered = false; press('c');
-  assert.deepEqual(did(), []);
-  assert.deepEqual([video.paused, video.muted, video.volume, video.playbackRate, video.currentTime], [true, true, 0.5, 1, 100]);
+test('a plan that arrives after the host moved on is dropped and asked for again', async () => {
+  const S = { fileSeq: 1, loading: false, retryAt: 0 };
+  let answer;
+  const request = run('party/room.js', [['async function requestPlan(', 'function play()']], {
+    S, call: () => new Promise((ok, no) => { answer = { ok, no }; }),
+  }, 'requestPlan');
+  const settled = (p) => Promise.race([p.then(() => 'used', () => 'failed'), new Promise((r) => setTimeout(r, 5, 'dropped'))]);
+
+  let asked = request('f', ''); assert.equal(S.loading, true);
+  answer.ok({}); assert.equal(await settled(asked), 'used'); assert.deepEqual([S.loading, S.retryAt], [false, 0]);
+  for (const how of ['ok', 'no']) {
+    asked = request('f', ''); S.fileSeq += 1; answer[how]({});
+    assert.equal(await settled(asked), 'dropped', how); assert.deepEqual([S.loading, S.retryAt], [false, 1], how);
+  }
+  asked = request('f', ''); answer.no(new Error('no'));
+  assert.equal(await settled(asked), 'failed'); assert.ok(S.retryAt > Date.now()); // the page tries again later
 });

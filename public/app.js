@@ -629,7 +629,7 @@
   function closeDetails(fromHistory) {
     if (!fromHistory) leaveHistory('details');
     sharing.stop();
-    if (WP.modalPicker) { WP.modalPicker.destroy(); WP.modalPicker = null; }
+    chat.closeSheet();
     $('#modal').hidden = true; state.detailsKey = null; document.documentElement.classList.remove('locked');
     const back = state.lastFocus; state.lastFocus = null;
     if (back && back.isConnected && typeof back.focus === 'function') back.focus({ preventScroll: true });
@@ -665,12 +665,10 @@
       seek: (t) => { if (player.seekTo(t)) partyReport(true); },
     },
     speedLocked: hosting,
-    settings: () => (hosting() ? [{ label: 'Emote overlay', on: !reactsOff(), toggle: toggleReacts }] : []),
+    settings: () => (hosting() ? chat.settings() : []),
     back: () => closePlayer(),
     skip: () => { if (P.skipActive && P.skipActive.kind !== 'next') doSkip(P.skipActive); },
-    pickerOpen: () => !!(WP.quickPicker && WP.quickPicker.isOpen()),
-    closePicker: () => { const open = !!(WP.quickPicker && WP.quickPicker.isOpen()); if (open) WP.quickPicker.close(); return open; },
-    closeSide: () => { const open = isPlayerChatOpen(); if (open) { WP.collapsed = true; setPlayerChatOpen(false); } return open; },
+    pickerOpen: () => chat.pickerOpen(), closePicker: () => chat.closePicker(), closeSide: () => chat.closeSide(),
     closed: (e) => { if (e.key === 'Escape' && !$('#modal').hidden) closeDetails(); },
   });
   const { video, P, currentPosition, wake } = player;
@@ -697,7 +695,7 @@
     P.skipDismissed = new Set(); hideSkip();
     if (P.fileId && P.fileId !== fileId) saveProgress(true);
     P.item = item || P.item;
-    showPlayerChat();
+    if (hosting()) chat.show(); else chat.hide();
     $('#player').hidden = false;
     setBehindPlayer(true);
     enterHistory('player');
@@ -748,8 +746,8 @@
     const saved = saveProgress(true, true);
     player.stop();
     clearTimeout(P.nextTimer);
-    hideSkip(); clearReactions();
-    partyStopped(); hidePlayerChat();
+    hideSkip();
+    partyStopped(); chat.hide();
     setBehindPlayer(false);
     if (key) {
       await Promise.race([saved, new Promise((r) => setTimeout(r, 1500))]);
@@ -1118,7 +1116,7 @@
   // One shared viewing at a time (Kong, Dec 15 2026). Whoever starts it (any real user) is the host: they play things
   // here as usual and everyone follows. "Active Watch Party" shows above Continue Watching; people with an account join
   // with one tap (the room page, public/party/), friends without one use an invite link. Server: lib/party.js.
-  const WP = { req: 0, info: null, token: store.get('hs.party.host') || '', partyId: '', chat: [], pending: [], chatCid: 0, chatInited: false, localReacts: [], since: 0, state: null, timer: null, lastSig: '', lastReport: 0, unread: 0, link: null, modalPicker: null, playerPicker: null, quickPicker: null };
+  const WP = { req: 0, info: null, token: store.get('hs.party.host') || '', state: null, timer: null, lastSig: '', lastReport: 0, link: null };
   const ICON_PARTY = '<svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></svg>';
 
   async function pApi(path, data) {
@@ -1130,6 +1128,11 @@
     if (!r.ok) { const e = new Error(body.error || r.statusText); e.status = r.status; e.body = body; throw e; }
     return body;
   }
+  const chat = HSPartyChat.create({
+    root: $('#player'), player, store, toast,
+    call: pApi,
+    refresh: () => { if (!WP.esOpen) pollHost(); },
+  });
   const partyName = () => ((state.lib && state.lib.me && state.lib.me.user) || store.get('hs.party.name') || '').trim();
 
   async function loadParty() {
@@ -1150,9 +1153,9 @@
     } else if (info) { const n = $('#party-count'); if (n) n.textContent = `${info.watching} watching`; }
     if (info && info.mine) {
       startHostPoll();
-      if (!$('#player').hidden) { showPlayerChat(); partyReport(true); }
+      if (!$('#player').hidden) { chat.show(); partyReport(true); }
     } else stopHostPoll();
-    if (!info && was) { hidePlayerChat(); }
+    if (!info && was) chat.hide();
   }
   setInterval(() => { if (!document.hidden && state.lib) loadParty().catch(() => {}); }, 20000);
 
@@ -1179,32 +1182,8 @@
 
   // ----- the host's side: live SSE updates (with polling fallback), reporting what plays
   function applyHostState(d) {
-    if (!d) return;
-    if (window.HSEmotes && !WP.emotesHooked) { WP.emotesHooked = true; HSEmotes.ensureLoaded(rehydrateHostEmotes); }
-    if (d.id && WP.partyId && d.id !== WP.partyId) {
-      WP.chat = []; WP.pending = []; WP.since = 0; WP.chatInited = false; WP.unread = 0;
-    }
-    if (d.id) WP.partyId = d.id;
-    WP.state = d; WP.since = Math.max(WP.since || 0, d.chatSeq || 0);
-    const wasInited = WP.chatInited;
-    WP.chatInited = true;
-    for (const m of d.chat || []) {
-      let alreadyFloated = false;
-      let pi = WP.pending.findIndex((p) => p.serverId === m.id);
-      if (pi < 0 && m.kind === 'host') pi = WP.pending.findIndex((p) => !p.serverId && p.state === 'pending' && p.text === m.text);
-      if (pi >= 0) {
-        alreadyFloated = !!WP.pending[pi].floated;
-        WP.pending[pi].adopted = true;
-        WP.pending.splice(pi, 1);
-      }
-      if (WP.chat.some((x) => x.id === m.id)) continue;
-      WP.chat.push(m);
-      if (wasInited && !alreadyFloated && !reactsOff() && !$('#player').hidden && window.HSEmotes) {
-        HSEmotes.spawnChatOverlay($('#react-layer'), m);
-      }
-      if (wasInited && m.kind !== 'system' && m.kind !== 'host' && !chatVisible()) WP.unread++;
-    }
-    if (WP.chat.length > 200) WP.chat.splice(0, WP.chat.length - 200);
+    WP.state = d;
+    chat.update(d);
     updateParty();
   }
   function startHostPoll() {
@@ -1212,7 +1191,7 @@
     clearTimeout(WP.esRetry); WP.esRetry = null;
     if (WP.es && WP.es.readyState === 2) { try { WP.es.close(); } catch { /* */ } WP.es = null; }
     if (!WP.es && typeof EventSource !== 'undefined') {
-      const es = new EventSource(`/api/party/events?since=${WP.since || 0}&pt=${encodeURIComponent(WP.token)}`);
+      const es = new EventSource(`/api/party/events?since=${chat.since()}&pt=${encodeURIComponent(WP.token)}`);
       WP.es = es;
       es.onopen = () => { if (WP.es === es) { WP.esOpen = true; WP.esBackoff = 0; } };
       es.addEventListener('sync', (ev) => {
@@ -1222,7 +1201,7 @@
       });
       es.addEventListener('react', (ev) => {
         if (WP.es !== es) return;
-        try { onHostReactEvent(JSON.parse(ev.data)); } catch { /* */ }
+        try { chat.react(JSON.parse(ev.data)); } catch { /* */ }
       });
       es.addEventListener('ended', () => {
         if (WP.es !== es) return;
@@ -1246,28 +1225,17 @@
     clearInterval(WP.timer); WP.timer = null;
     clearTimeout(WP.esRetry); WP.esRetry = null; WP.esBackoff = 0;
     if (WP.es) { try { WP.es.close(); } catch { /* */ } WP.es = null; }
-    WP.esOpen = false; WP.state = null; WP.partyId = ''; WP.since = 0; WP.chat = []; WP.pending = []; WP.chatInited = false; WP.unread = 0; WP.localReacts = []; WP.collapsed = false;
-    const plog = $('#wp-plog');
-    if (plog) { plog.textContent = ''; plog._seen = 0; plog._partyId = ''; }
-    const pu = $('#wp-pusers');
-    if (pu) { pu.hidden = true; pu.textContent = ''; pu._sig = ''; }
-    const mp = $('#wp-people');
-    if (mp) mp._sig = '';
-    const pub = $('#wp-pusers-btn');
-    if (pub) pub.classList.remove('active');
-    if (plog) plog.hidden = false;
-    hidePlayerChat();
+    WP.esOpen = false; WP.state = null;
+    chat.clear(); chat.hide();
   }
   async function pollHost() {
     if (!WP.token) return;
     try {
-      applyHostState(await pApi(`/api/party/state?since=${WP.since}`));
+      applyHostState(await pApi(`/api/party/state?since=${chat.since()}`));
     } catch (e) {
       if (e.status === 401 || e.status === 410 || e.status === 404) { WP.token = ''; store.set('hs.party.host', ''); stopHostPoll(); loadParty().catch(() => {}); }
     }
   }
-  function chatVisible() { return (!$('#modal').hidden && !!$('#wp-log')) || isPlayerChatOpen(); }
-
   function partyReport(force) {
     if (!WP.token || !WP.info || !WP.info.mine || !P.fileId || !P.plan) return;
     const now = Date.now();
@@ -1299,7 +1267,7 @@
   function renderParty() {
     const box = $('#sheet .party');
     if (!box) return;
-    if (WP.modalPicker) { WP.modalPicker.destroy(); WP.modalPicker = null; }
+    chat.closeSheet();
     const i = WP.info;
     WP.link = null;
     if (!i) {
@@ -1316,7 +1284,7 @@
         $('#wp-start').disabled = true;
         try {
           const r = await pApi('/api/party/start', { name });
-          WP.token = r.token; store.set('hs.party.host', r.token); WP.since = 0; WP.chat = []; WP.req++;
+          WP.token = r.token; store.set('hs.party.host', r.token); WP.req++;
         } catch (e) { toast(e.message); }
         await loadParty().catch(() => {});
         if (WP.info && WP.info.mine) { WP.lastSig = ''; renderParty(); }
@@ -1335,22 +1303,17 @@
         <p class="hint" id="wp-ends"></p>
         <h3>Who's here <span id="wp-count" class="hint"></span></h3><div id="wp-people" class="wp-people"></div>
         <h3>Chat</h3><div class="wp-log" id="wp-log" role="log" aria-live="polite"></div>
-        <form class="wp-send" id="wp-send" autocomplete="off"><input id="wp-msg" maxlength="500" placeholder="Say something" aria-label="Message"><button class="btn btn-ghost small" type="submit">Send</button></form>
+        <form class="wp-send" id="wp-send" autocomplete="off"><input id="wp-msg" maxlength="500" placeholder="Say something" aria-label="Message"><button type="submit">Send</button></form>
         <div class="wp-end"><button class="btn btn-ghost" id="wp-end">End the Watch Party</button></div>`;
       showLink(false);
-      $('#wp-send').onsubmit = (ev) => { ev.preventDefault(); sendChat($('#wp-msg')); };
-      WP.modalPicker = window.HSEmotes ? HSEmotes.attachInput({
-        form: $('#wp-send'), input: $('#wp-msg'),
-        isOverlayOff: reactsOff, onToggleOverlay: toggleReacts,
-      }) : null;
+      chat.openSheet($('#wp-log'), $('#wp-send'));
       $('#wp-end').onclick = async () => {
         if (!confirm('End the Watch Party for everyone?')) return;
         try { await pApi('/api/party/end', {}); } catch (e) { toast(e.message); }
-        WP.token = ''; store.set('hs.party.host', ''); stopHostPoll(); hidePlayerChat();
+        WP.token = ''; store.set('hs.party.host', ''); stopHostPoll();
         await loadParty().catch(() => {});
         renderParty();
       };
-      WP.unread = 0;
       updateParty();
     }
   }
@@ -1376,354 +1339,27 @@
     $('#wp-url').onfocus = (e) => e.target.select();
     $('#wp-renew').onclick = () => { if (confirm('Make a new link? The current one will stop working.')) showLink(true); };
   }
-  const cleanChatText = (s) => Array.from(String(s == null ? '' : s).normalize('NFC')
-    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '')
-    .replace(/[ \t]+/g, ' ').trim()).slice(0, 500).join('');
-  const hostChatName = () => (WP.state && WP.state.you && WP.state.you.name) || (WP.info && WP.info.host) || partyName() || 'Host';
-  function buildHostMsgRow(m) {
-    const row = document.createElement('div');
-    row.className = `wp-msg ${m.kind}`;
-    if (m.kind === 'system') row.textContent = m.text;
-    else {
-      if (m.t && window.HSEmotes) {
-        const tm = document.createElement('time');
-        tm.className = 'msg-time';
-        tm.textContent = HSEmotes.formatTime(m.t);
-        row.appendChild(tm);
-      }
-      if (m.kind === 'host') { const t = document.createElement('em'); t.textContent = 'HOST'; row.appendChild(t); }
-      const b = document.createElement('b'); b.textContent = `${m.name}:`; b.style.color = `hsl(${hash(m.name) % 360} 70% 72%)`; row.appendChild(b);
-      row.appendChild(document.createTextNode(' '));
-      const s = document.createElement('span');
-      s.className = 'msg-txt';
-      s.setAttribute('data-raw', m.text);
-      if (window.HSEmotes) HSEmotes.renderText(s, m.text); else s.textContent = m.text;
-      row.appendChild(s);
-    }
-    return row;
-  }
-  function rehydrateHostEmotes() {
-    if (!window.HSEmotes) return;
-    for (const el of [$('#wp-log'), WP.pchat ? $('#wp-plog') : null]) {
-      if (!el) continue;
-      for (const s of Array.from(el.querySelectorAll('.msg-txt[data-raw]'))) {
-        HSEmotes.renderText(s, s.getAttribute('data-raw') || '');
-      }
-    }
-  }
-  function syncHostPendingInto(el) {
-    if (!el) return;
-    const byCid = new Map();
-    for (const child of Array.from(el.children)) {
-      const cid = child.getAttribute && child.getAttribute('data-cid');
-      if (cid) byCid.set(cid, child);
-    }
-    const alive = new Set();
-    for (const p of WP.pending) {
-      const key = String(p.cid);
-      alive.add(key);
-      let row = byCid.get(key);
-      if (!row) {
-        row = buildHostMsgRow(p);
-        row.setAttribute('data-cid', key);
-        el.appendChild(row);
-      }
-      row.classList.toggle('pending', p.state === 'pending');
-      row.classList.toggle('failed', p.state === 'failed');
-      let err = row.querySelector('.wp-msg-err');
-      if (p.state === 'failed') {
-        if (!err) {
-          err = document.createElement('div'); err.className = 'wp-msg-err';
-          const badge = document.createElement('i'); badge.textContent = '!'; badge.setAttribute('aria-hidden', 'true'); err.appendChild(badge);
-          const note = document.createElement('span'); note.className = 'wp-msg-err-txt'; err.appendChild(note);
-          const retry = document.createElement('button'); retry.type = 'button'; retry.textContent = 'Retry';
-          retry.onclick = () => deliverHostChat(p);
-          err.appendChild(retry);
-          const del = document.createElement('button'); del.type = 'button'; del.textContent = 'Dismiss';
-          del.onclick = () => { WP.pending = WP.pending.filter((x) => x !== p); syncHostChats(false); };
-          err.appendChild(del);
-          row.appendChild(err);
-        }
-        const nt = err.querySelector('.wp-msg-err-txt');
-        if (nt) nt.textContent = p.error || 'Failed to send';
-      } else if (err) err.remove();
-    }
-    for (const [cid, node] of byCid) if (!alive.has(cid)) node.remove();
-  }
-  function syncHostChats(scroll) {
-    for (const el of [$('#wp-log'), WP.pchat ? $('#wp-plog') : null]) {
-      if (!el) continue;
-      syncHostPendingInto(el);
-      if (scroll) el.scrollTop = el.scrollHeight;
-    }
-  }
-  function chatInto(el) {
-    if (!el) return;
-    const pid = (WP.state && WP.state.id) || WP.partyId || '';
-    if (pid && el._partyId && el._partyId !== pid) { el.textContent = ''; el._seen = 0; }
-    if (pid) el._partyId = pid;
-    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80 || !el._seen;
-    let anchor = null;
-    for (const c of el.children) { if (c.getAttribute && c.getAttribute('data-cid')) { anchor = c; break; } }
-    for (const m of WP.chat) {
-      if (m.id <= (el._seen || 0)) continue;
-      el._seen = m.id;
-      const row = buildHostMsgRow(m);
-      if (anchor) el.insertBefore(row, anchor); else el.appendChild(row);
-    }
-    syncHostPendingInto(el);
-    while (el.children.length > 300 && !(el.firstChild.getAttribute && el.firstChild.getAttribute('data-cid'))) el.removeChild(el.firstChild);
-    if (near) el.scrollTop = el.scrollHeight;
-  }
-  function renderPlayerUsers(d, pSig) {
-    const cnt = $('#wp-pcount');
-    if (cnt) cnt.textContent = String((d.people || []).length);
-    const box = $('#wp-pusers');
-    if (!box || box._sig === pSig) return;
-    box._sig = pSig;
-    box.textContent = '';
-    const head = document.createElement('div'); head.className = 'wp-pu-head';
-    head.textContent = `Users in Chat · ${(d.people || []).length}`;
-    box.appendChild(head);
-    const hosts = (d.people || []).filter((p) => p.kind === 'host');
-    const viewers = (d.people || []).filter((p) => p.kind !== 'host');
-    const addGroup = (label, list) => {
-      if (!list.length) return;
-      const g = document.createElement('div'); g.className = 'wp-pu-sec'; g.textContent = label; box.appendChild(g);
-      for (const p of list) {
-        const row = document.createElement('div'); row.className = 'wp-pu-row';
-        if (p.kind === 'host') { const em = document.createElement('em'); em.textContent = 'HOST'; row.appendChild(em); }
-        const nm = document.createElement('b'); nm.textContent = p.name; nm.style.color = `hsl(${hash(p.name) % 360} 70% 72%)`; row.appendChild(nm);
-        const tag = p.kind === 'host' ? 'you' : p.kind === 'guest' ? 'invite' : 'Home Stream';
-        const sm = document.createElement('small'); sm.textContent = tag; row.appendChild(sm);
-        if (p.kind !== 'host') {
-          const k = document.createElement('button'); k.type = 'button'; k.className = 'wp-pu-kick'; k.textContent = 'Remove';
-          k.onclick = async () => { try { await pApi('/api/party/kick', { id: p.id }); if (!WP.esOpen) pollHost(); } catch (e) { toast(e.message); } };
-          row.appendChild(k);
-        }
-        box.appendChild(row);
-      }
-    };
-    addGroup('Host', hosts);
-    addGroup('Viewers', viewers);
-  }
+  /** Who is here, in the Watch Party screen. */
   function updateParty() {
-    const d = WP.state;
-    if (!d) return;
-    const pSig = (d.people || []).map((p) => `${p.id}:${p.name}:${p.kind}`).join('|');
-    const people = $('#wp-people');
-    if (people && people._sig !== pSig) {
-      people._sig = pSig;
-      people.textContent = '';
-      for (const p of d.people) {
-        const row = document.createElement('div'); row.className = 'wp-person';
-        const n = document.createElement('span'); n.textContent = `${p.name}${p.kind === 'host' ? ' (you, host)' : ''}`; row.appendChild(n);
-        const t = document.createElement('small'); t.textContent = p.kind === 'guest' ? 'invite link' : p.kind === 'member' ? 'Home Stream' : ''; row.appendChild(t);
-        if (p.kind !== 'host') {
-          const k = document.createElement('button'); k.className = 'linkish'; k.textContent = 'Remove';
-          k.onclick = async () => { try { await pApi('/api/party/kick', { id: p.id }); if (!WP.esOpen) pollHost(); } catch (e) { toast(e.message); } };
-          row.appendChild(k);
-        }
-        people.appendChild(row);
+    const d = WP.state, people = $('#wp-people');
+    if (!d || !people) return;
+    const sig = JSON.stringify(d.people);
+    if (people._sig === sig) return;
+    people._sig = sig;
+    people.textContent = '';
+    for (const p of d.people) {
+      const row = document.createElement('div'); row.className = 'wp-person';
+      const n = document.createElement('span'); n.textContent = `${p.name}${p.kind === 'host' ? ' (you, host)' : ''}`; row.appendChild(n);
+      const t = document.createElement('small'); t.textContent = p.kind === 'guest' ? 'invite link' : p.kind === 'member' ? 'Home Stream' : ''; row.appendChild(t);
+      if (p.kind !== 'host') {
+        const k = document.createElement('button'); k.className = 'linkish'; k.textContent = 'Remove';
+        k.onclick = () => chat.remove(p.id);
+        row.appendChild(k);
       }
-      const c = $('#wp-count'); if (c) c.textContent = `· ${d.people.length} of ${d.max || 10} here`;
-      const en = $('#wp-ends'); if (en && d.endsAt) en.textContent = `The party ends at ${new Date(d.endsAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`;
+      people.appendChild(row);
     }
-    chatInto($('#wp-log'));
-    if (WP.pchat) { chatInto($('#wp-plog')); renderPlayerUsers(d, pSig); }
-    const dot = $('#wp-chat-dot'); if (dot) dot.hidden = !WP.unread;
-  }
-  async function deliverHostChat(p) {
-    p.state = 'pending'; p.error = '';
-    syncHostChats(true);
-    try {
-      const r = await pApi('/api/party/chat', { text: p.text });
-      if (p.adopted || !WP.pending.includes(p)) return;
-      const id = r && r.id ? r.id : null;
-      if (id && WP.chat.some((x) => x.id === id)) {
-        p.adopted = true;
-        WP.pending = WP.pending.filter((x) => x !== p);
-      } else {
-        p.serverId = id;
-        p.state = 'confirmed';
-      }
-      syncHostChats(false);
-      if (!WP.esOpen) pollHost();
-    } catch (e) {
-      if (p.adopted || !WP.pending.includes(p)) return;
-      p.state = 'failed';
-      p.error = (e && e.message) || 'Failed to send';
-      syncHostChats(true);
-    }
-  }
-  function sendChat(inputOrText) {
-    const isStr = typeof inputOrText === 'string';
-    const text = cleanChatText(isStr ? inputOrText : inputOrText.value);
-    if (!text) return;
-    if (!isStr) {
-      inputOrText.value = '';
-      if (WP.modalPicker && inputOrText.id === 'wp-msg') WP.modalPicker.clear();
-      if (WP.playerPicker && inputOrText.id === 'wp-pmsg') {
-        WP.playerPicker.clear();
-        const pu = $('#wp-pusers'); const pl = $('#wp-plog'); const pub = $('#wp-pusers-btn');
-        if (pu && !pu.hidden) { pu.hidden = true; if (pl) pl.hidden = false; if (pub) pub.classList.remove('active'); }
-      }
-    }
-    if (WP.modalPicker) WP.modalPicker.close();
-    if (WP.playerPicker) WP.playerPicker.close();
-    const p = { cid: ++WP.chatCid, t: Date.now(), name: hostChatName(), kind: 'host', text, state: 'pending', serverId: null, error: '', adopted: false, floated: false };
-    if (window.HSEmotes) {
-      HSEmotes.noteUsedFromText(text);
-      if (!reactsOff() && !$('#player').hidden) p.floated = HSEmotes.spawnChatOverlay($('#react-layer'), p);
-    }
-    WP.pending.push(p);
-    deliverHostChat(p);
-  }
-
-  // ----- the host's chat and floating reactions / 7TV emotes while the video is on screen
-  const ICON_CHAT = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8A2.5 2.5 0 0 1 17.5 16H9l-5 4v-4.5z"/></svg>';
-  const ICON_REACT = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="10" r="1.2" fill="currentColor"/><circle cx="15" cy="10" r="1.2" fill="currentColor"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M8.5 14.5a4.5 4.5 0 0 0 7 0"/></svg>';
-  const ICON_COLLAPSE = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M5 12h11M12 7l5 5-5 5M19 5v14"/></svg>';
-  const ICON_USERS = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M16 20v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 18.5V20M10 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7M20 20v-1.5a3.5 3.5 0 0 0-2.5-3.35M15.5 4.15a3.5 3.5 0 0 1 0 6.7"/></svg>';
-  const reactsOff = () => store.get('hs.party.reactOff') === '1';
-  function clearReactions() { const l = $('#react-layer'); if (l) l.textContent = ''; }
-  function spawnReaction(r) {
-    if (!r || !r.emoji || reactsOff() || $('#player').hidden) return;
-    const layer = $('#react-layer');
-    if (!layer) return;
-    while (layer.children.length >= 24) layer.removeChild(layer.firstChild);
-    const el = document.createElement('div');
-    el.className = `react-pop${r.kind === 'host' ? ' host' : ''}`;
-    el.style.left = `${(26 + Math.random() * 48).toFixed(1)}%`;
-    el.style.setProperty('--dx', `${Math.round((Math.random() - 0.5) * 76)}px`);
-    const emo = document.createElement('span'); emo.className = 're'; emo.textContent = r.emoji; el.appendChild(emo);
-    if (r.name) { const nm = document.createElement('span'); nm.className = 'rn'; nm.textContent = r.name; el.appendChild(nm); }
-    const rm = () => { if (el.parentNode) el.remove(); };
-    el.addEventListener('animationend', rm, { once: true });
-    setTimeout(rm, 3100);
-    layer.appendChild(el);
-  }
-  function syncOverlayToggles() {
-    if (WP.modalPicker) WP.modalPicker.syncOv();
-    if (WP.playerPicker) WP.playerPicker.syncOv();
-    if (WP.quickPicker) WP.quickPicker.syncOv();
-  }
-  function toggleReacts() {
-    store.set('hs.party.reactOff', reactsOff() ? null : '1');
-    if (reactsOff()) clearReactions();
-    syncOverlayToggles();
-  }
-  function onHostReactEvent(r) {
-    if (!r || !r.emoji) return;
-    const now = Date.now();
-    WP.localReacts = WP.localReacts.filter((x) => now - x.at < 5000);
-    if (r.kind === 'host') {
-      const i = WP.localReacts.findIndex((x) => x.emoji === r.emoji);
-      if (i >= 0) { WP.localReacts.splice(i, 1); return; }
-    }
-    spawnReaction(r);
-  }
-  const isPlayerChatOpen = () => !!(WP.pchat && !WP.pchat.hidden && !WP.pchat.classList.contains('collapsed'));
-  function setPlayerChatOpen(open, { focus } = {}) {
-    if (!WP.pchat || WP.pchat.hidden) return;
-    WP.pchat.classList.toggle('collapsed', !open);
-    WP.pchat.setAttribute('aria-hidden', open ? 'false' : 'true');
-    $('#player').classList.toggle('chat-open', !!open);
-    if (!open && WP.playerPicker) WP.playerPicker.close();
-    if (open && WP.quickPicker) WP.quickPicker.close();
-    player.layout();
-    if (open) {
-      WP.unread = 0; updateParty();
-      const dot = $('#wp-chat-dot'); if (dot) dot.hidden = true;
-      const pl = $('#wp-plog'); if (pl && !pl.hidden) pl.scrollTop = pl.scrollHeight;
-      if (focus) {
-        if (WP.playerPicker) WP.playerPicker.focus(); else { const inp = $('#wp-pmsg'); if (inp) inp.focus({ preventScroll: true }); }
-      }
-    }
-  }
-  function ensurePlayerChat() {
-    if (WP.pchat) return;
-    const box = document.createElement('aside');
-    box.className = 'wp-pchat collapsed'; box.hidden = true; box.setAttribute('aria-hidden', 'true');
-    box.innerHTML = `<div class="wp-pchat-in">
-      <div class="wp-phead">
-        <button type="button" class="wp-phbtn" id="wp-pcollapse" aria-label="Collapse chat" title="Collapse chat">${ICON_COLLAPSE}</button>
-        <span class="wp-ptitle">Stream Chat</span>
-        <button type="button" class="wp-phbtn wp-pusers-btn" id="wp-pusers-btn" aria-label="Users in chat" title="Users in chat">${ICON_USERS}<span id="wp-pcount">1</span></button>
-      </div>
-      <div class="wp-pusers" id="wp-pusers" hidden></div>
-      <div class="wp-log" id="wp-plog" role="log" aria-live="polite"></div>
-      <form class="wp-send" id="wp-psend" autocomplete="off"><input id="wp-pmsg" maxlength="500" placeholder="Say something" aria-label="Message"><button class="btn btn-ghost small" type="submit">Send</button></form>
-    </div>`;
-    $('#player').appendChild(box);
-    WP.pchat = box;
-    box.addEventListener('transitionend', (e) => {
-      if (e.target !== box) return;
-      player.layout();
-    });
-    $('#wp-pcollapse').onclick = () => {
-      WP.collapsed = true;
-      setPlayerChatOpen(false);
-      wake();
-    };
-    $('#wp-pusers-btn').onclick = () => {
-      const pu = $('#wp-pusers'); const pl = $('#wp-plog');
-      const show = pu.hidden;
-      pu.hidden = !show; pl.hidden = show;
-      $('#wp-pusers-btn').classList.toggle('active', show);
-      if (!show) pl.scrollTop = pl.scrollHeight;
-    };
-    $('#wp-psend').onsubmit = (ev) => { ev.preventDefault(); sendChat($('#wp-pmsg')); };
-    if (window.HSEmotes) {
-      WP.playerPicker = HSEmotes.attachInput({
-        form: $('#wp-psend'), input: $('#wp-pmsg'),
-        isOverlayOff: reactsOff, onToggleOverlay: toggleReacts,
-      });
-      WP.quickPicker = HSEmotes.attachQuickPicker({
-        hostEl: $('#player-stage'),
-        onSendEmote: (tok) => { sendChat(tok); wake(); },
-        isOverlayOff: reactsOff, onToggleOverlay: toggleReacts, onClose: wake,
-      });
-    }
-    const rbtn = document.createElement('button');
-    rbtn.className = 'icon-btn'; rbtn.id = 'wp-rbtn'; rbtn.type = 'button'; rbtn.setAttribute('aria-label', 'Watch Party emotes'); rbtn.hidden = true;
-    rbtn.innerHTML = ICON_REACT;
-    rbtn.onclick = (e) => { e.stopPropagation(); player.hideMenus(); if (WP.quickPicker) WP.quickPicker.toggle(); wake(); };
-    const btn = document.createElement('button');
-    btn.className = 'audio-btn wp-pbtn'; btn.id = 'wp-pbtn'; btn.type = 'button'; btn.setAttribute('aria-label', 'Watch Party chat'); btn.hidden = true;
-    btn.innerHTML = `${ICON_CHAT}<span>Chat</span><i id="wp-chat-dot" hidden></i>`;
-    btn.onclick = () => {
-      WP.collapsed = false;
-      const touch = !!(window.matchMedia && window.matchMedia('(hover: none)').matches);
-      setPlayerChatOpen(true, { focus: !touch });
-    };
-    $('.player-top').appendChild(rbtn);
-    $('.player-top').appendChild(btn);
-    syncOverlayToggles();
-  }
-  function hidePlayerChat() {
-    if (WP.pchat) {
-      WP.pchat.classList.add('collapsed');
-      WP.pchat.setAttribute('aria-hidden', 'true');
-      WP.pchat.hidden = true;
-      $('#player').classList.remove('chat-open');
-      $('#wp-pbtn').hidden = true;
-    }
-    if (WP.playerPicker) WP.playerPicker.close();
-    if (WP.quickPicker) WP.quickPicker.close();
-    const rb = $('#wp-rbtn'); if (rb) rb.hidden = true;
-    player.layout();
-  }
-  function showPlayerChat() {
-    if (!WP.info || !WP.info.mine) { hidePlayerChat(); return; }
-    ensurePlayerChat();
-    WP.pchat.hidden = false;
-    $('#wp-pbtn').hidden = false;
-    $('#wp-rbtn').hidden = false;
-    const narrow = !!(window.matchMedia && window.matchMedia('(max-width: 899px), (max-height: 500px) and (pointer: coarse)').matches);
-    const open = !narrow && !WP.collapsed;
-    setPlayerChatOpen(open);
-    updateParty();
+    $('#wp-count').textContent = `· ${d.people.length} of ${d.max || 10} here`;
+    $('#wp-ends').textContent = `The party ends at ${new Date(d.endsAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`;
   }
 
   let toastTimer = null;

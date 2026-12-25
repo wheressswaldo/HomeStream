@@ -78,11 +78,9 @@ button:enabled:active, .host-nav a:active { opacity: .78 }
 }
 
 .topbar { gap: 20px; background: linear-gradient(var(--ink),var(--shade) 35%,var(--clear)) }
-.topbar.solid, .host-nav, .room .bar { background: var(--shade); backdrop-filter: blur(20px) }
-.room .brand { font-size: 18px }
-.room .bar, .room .side-head { border-color: var(--edge) }
-.room .chip, .top-btn { border-color: var(--edge); background: var(--panel); border-radius: 12px }
-.room .chip:hover, .top-btn:hover { border-color: var(--accent) }
+.topbar.solid, .host-nav { background: var(--shade); backdrop-filter: blur(20px) }
+.top-btn { border-color: var(--edge); background: var(--panel); border-radius: 12px }
+.top-btn:hover { border-color: var(--accent) }
 .hero:not(.small) { min-height: clamp(540px,74svh,850px); padding-bottom: clamp(104px,14vh,160px) }
 .hero::after { background: linear-gradient(to top,var(--ink),var(--clear) 46%),linear-gradient(90deg,var(--shade),var(--veil) 51%,var(--clear) 85%) }
 .hero-title { font-size: clamp(46px,6vw,90px); line-height: .98; letter-spacing: -.055em; text-wrap: balance }

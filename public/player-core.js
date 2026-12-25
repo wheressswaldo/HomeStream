@@ -17,6 +17,8 @@
 //     settings(),             the page's own on/off entries in the settings menu: [{ label, on, toggle() }]
 //     back(), skip(),         the back button, and the S key
 //     pickerOpen(), closePicker(), closeSide(), closed(event)   see the key handler
+//     needsTap(),             optional: the browser only starts the video in a tap, and the play button is not this viewer's
+//     hlsUrl, plainSubs       optional: where hls.js is, and no styled subtitles, for pages that can't load /vendor
 //   });
 window.HSPlayer = { create(page) {
   const { root, store, toast } = page;
@@ -124,8 +126,8 @@ window.HSPlayer = { create(page) {
     await loadPlan(start);
   }
 
-  /** Stops playing and forgets the file. */
-  function stop() {
+  /** Stops playing and forgets the file. stayFull: full screen is kept, something else will play here. */
+  function stop({ stayFull } = {}) {
     P.planGen++;
     if (P.plan) page.discard(P.plan);
     stopAss();
@@ -140,7 +142,7 @@ window.HSPlayer = { create(page) {
     video.pause(); video.removeAttribute('src'); video.load();
     (P.dualUrls || []).forEach((u) => URL.revokeObjectURL(u));
     P.dualUrls = []; P.subTexts = null;
-    if (fullscreenEl()) toggleFullscreen();
+    if (!stayFull && fullscreenEl()) toggleFullscreen();
     hideMenus(); showMsg('');
     hidePreview(); seek.hidden = true;
     P.fileId = null; P.plan = null;
@@ -357,12 +359,12 @@ window.HSPlayer = { create(page) {
     // Ask to play right away: iPhones don't start loading a video until play is requested.
     P.starting = true;
     const started = video.play();
-    if (started) started.then(() => showMsg(null)).catch((e) => { clog('play-rejected', { name: e && e.name }); if (e && e.name === 'NotAllowedError') showMsg('Tap ▶ to start'); });
+    if (started) started.then(() => showMsg(null)).catch((e) => { clog('play-rejected', { name: e && e.name }); if (!e || e.name !== 'NotAllowedError') return; if (page.needsTap) page.needsTap(); else showMsg('Tap ▶ to start'); });
     clearTimeout(P.watchdog);
     P.watchdog = setTimeout(() => {
       if (P.plan === plan && video.readyState < 3 && !video.error) {
         clog('slow-start');
-        showMsg('Still loading. New downloads take a moment the first time.<br><small>Tap ▶ if it doesn’t start.</small>', true);
+        showMsg('Still loading. New downloads take a moment the first time.' + (page.canControl() ? '<br><small>Tap ▶ if it doesn’t start.</small>' : ''), true);
       }
     }, 15000);
     startPicCheck(plan);
@@ -386,7 +388,7 @@ window.HSPlayer = { create(page) {
     if (window.Hls) return Promise.resolve();
     return new Promise((resolve, reject) => {
       const s = document.createElement('script');
-      s.src = window.__hlsV ? `/vendor/hls.min.js?v=${window.__hlsV}` : '/vendor/hls.min.js';
+      s.src = (page.hlsUrl || '/vendor/hls.min.js') + (window.__hlsV ? `?v=${window.__hlsV}` : '');
       s.onload = resolve;
       s.onerror = () => { s.remove(); reject(new Error('hls.js did not load')); };
       document.head.appendChild(s);
@@ -423,7 +425,7 @@ window.HSPlayer = { create(page) {
       return;
     }
     const err = video.error;
-    showMsg(`Playback failed${err ? ` (code ${err.code})` : ''}. Try again, or pick another version.`);
+    showMsg(`Playback failed${err ? ` (code ${err.code})` : ''}.${page.canControl() ? ' Try again, or pick another version.' : ''}`);
   }
 
   video.addEventListener('error', () => {
@@ -462,7 +464,7 @@ window.HSPlayer = { create(page) {
   const ASS = { inst: null, url: null, offset: 0, gen: 0, broken: false, bad: new Set(), chipTimer: null };
 
   if (/[?&]styled=1(&|$)/.test(location.search)) { store.set('hs.plainSubs', null); store.set('hs.subsChip', null); }
-  const plainOnly = () => ANDROID && store.get('hs.plainSubs') === '1';
+  const plainOnly = () => page.plainSubs || (ANDROID && store.get('hs.plainSubs') === '1');
   function hideSubsChip() { clearTimeout(ASS.chipTimer); $('#subs-chip').hidden = true; }
   function offerPlainSubs() {
     const shown = Number(store.get('hs.subsChip') || 0);

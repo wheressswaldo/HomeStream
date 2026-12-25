@@ -26,6 +26,7 @@ HomeStream is a **zero-npm-dependency Node.js** personal media server (`server.j
 | `public/top-actions.js` | Shared top bar buttons (Sharing, Switch profile), the browser's saved profile, and the Sharing dialog; `public/host-bar.js` adds them to host pages |
 | `public/accent.js` | Applies the last opened profile's accent color before a page draws |
 | `public/player-core.js` and `public/player.css` | Shared video player: streaming, subtitles, audio tracks, and controls |
+| `public/party-chat.js` and `public/party-chat.css` | Watch Party chat, viewer list, floating emotes, and role permissions |
 | `public/` | Web/mobile SPA (`index.html`, `app.js`, `style.css`, `subs-core.js`, `search-core.js`, `emotes.js`, and `focus.js`, which drops focus after mouse clicks) + Watch Party room (`public/party/`) + Samsung TV UI (`public/tv/`) |
 | `tools/` | Optional utilities: `fetch-7tv.js`, `convert-universal.js`, `crop-detect.js`, `tray/`, `tv/` |
 

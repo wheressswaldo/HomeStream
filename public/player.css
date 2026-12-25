@@ -25,13 +25,22 @@
   position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: rgba(20,20,26,.9); padding: 16px 22px;
   border-radius: 10px; max-width: 86vw; text-align: center; pointer-events: none;
 }
+/* Loading: no box, only a shadow so the ring and text stay readable on a bright picture. */
+.player-msg.busy { background: none; filter: drop-shadow(0 0 3px rgba(0,0,0,.6)); }
 /* Android only, the first few times styled subtitles start: a way out if they hide the picture on that device. */
 .subs-chip {
   position: absolute; left: 50%; top: calc(var(--safe-top) + 72px); transform: translateX(-50%); z-index: 2;
   background: rgba(20,20,26,.92); background-clip: padding-box; color: #fff; border: 1px solid #62626e; border-radius: 999px;
   padding: 10px 18px; font-size: 15px; font-weight: 600; white-space: nowrap;
 }
-.spinner { width: 34px; height: 34px; border-radius: 50%; border: 3px solid rgba(255,255,255,.2); border-top-color: var(--accent); animation: spin .8s linear infinite; margin: 0 auto 10px; }
+.spinner { display: block; width: 64px; height: 64px; margin: 10px auto; animation: spin 1.6s linear infinite; }
+/* Each dash pair adds up to the circle's pathLength (100), so the arc wraps around without a jump. */
+.spinner circle { fill: none; stroke: #ddd; stroke-width: 6; stroke-dasharray: 75 25; animation: spinner-arc 1.4s ease-in-out infinite; }
+@keyframes spinner-arc {
+  0% { stroke-dasharray: 4 96; stroke-dashoffset: 0; }
+  50% { stroke-dasharray: 75 25; stroke-dashoffset: -15; }
+  100% { stroke-dasharray: 4 96; stroke-dashoffset: -100; }
+}
 @keyframes spin { to { transform: rotate(360deg); } }
 .next-up {
   position: absolute; right: calc(env(safe-area-inset-right, 0px) + 20px); bottom: calc(var(--safe-bottom) + 92px); background: rgba(20,20,26,.92); border-radius: 10px;

@@ -98,7 +98,8 @@ window.HSPlayer = { create(page) {
   function showMsg(html, spin) {
     const m = $('#player-msg');
     if (!html && !spin) { m.hidden = true; return; }
-    m.innerHTML = `${spin ? '<div class="spinner"></div>' : ''}${html || ''}`;
+    m.classList.toggle('busy', !!spin);
+    m.innerHTML = `${spin ? '<svg class="spinner" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28" pathLength="100"/></svg>' : ''}${html || ''}`;
     m.hidden = false;
   }
 

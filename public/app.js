@@ -5,7 +5,6 @@
   const { esc, portrait, ICON_CLOSE, sharingButton, profileButton, savedProfile, createSharing } = window.HSTopActions; // public/top-actions.js
   const hash = (s) => [...String(s)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
   document.documentElement.classList.add('js');
-  const { scriptOfLang, scriptOfCues, langOrder, subLangs } = window.HSSubs; // public/subs-core.js (shared with the Watch Party room)
   const { searchItems } = window.HSSearch; // public/search-core.js
   const state = { lib: null, byKey: new Map(), view: 'home', query: '', heroIdx: 0, known: null, detailsKey: null };
 
@@ -43,18 +42,6 @@
   async function api(url, opts) { return apiRes(await fetch(scoped(url), opts)); }
   const isOutside = () => !!(state.lib && state.lib.me && state.lib.me.remote);
   const post = (url, data) => api(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
-
-  // Shared device playback capability detection (public/subs-core.js)
-  const APPLE_MEDIA = HSSubs.APPLE_MEDIA;
-  const CAPS = HSSubs.detectCaps();
-  // Android showed the styled-subtitle layer as a black sheet over the picture (see updateAss for what changed).
-  // Android tablets often say "Linux" like a desktop, so a touch screen on Linux counts too.
-  const ANDROID = /Android/i.test(navigator.userAgent)
-    || (navigator.userAgentData && /android/i.test(navigator.userAgentData.platform || ''))
-    || (/Linux/i.test(navigator.userAgent) && !/CrOS/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
-  // What a TV receiving AirPlay can decode (Samsung 2018 QLED: HEVC/HDR10 yes, AV1 no, ~80 Mbps max).
-  const AIRPLAY_CAPS = { hevc: true, av1: false, eac3: true, ac3: true, flac: false, maxbr: 70e6 };
-  const capsQuery = HSSubs.capsQuery;
 
   // ------------------------------------------------------------ formatting
   const fmtRuntime = (min) => (!min ? '' : min >= 60 ? `${Math.floor(min / 60)}h ${min % 60 ? `${min % 60}m` : ''}`.trim() : `${min}m`);
@@ -649,16 +636,46 @@
   }
 
   // ------------------------------------------------------------ player
-  const video = $('#video');
-  const P = { fileId: null, plan: null, planGen: 0, offset: 0, item: null, hls: null, airplay: false, saveTimer: null, nextTimer: null, retried: false, audio: undefined, noDirect: new Set(), noHlsJs: new Set(), noWhole: new Set(), gotMeta: false, start: 0, skipDismissed: new Set(), skipActive: null };
-
-  function currentPosition() { return (P.offset || 0) + (video.currentTime || 0); }
-
-  // Report player events to the server's play.log (helps diagnose phones we can't see).
-  function clog(event, extra = {}) {
-    const body = JSON.stringify({ event, file: P.fileId, mode: P.plan && P.plan.mode, t: P.t0 ? Date.now() - P.t0 : null, pos: Math.round(video.currentTime || 0), rs: video.readyState, ns: video.networkState, ...extra });
-    fetch('/api/clientlog', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {});
+  // The player itself is public/player-core.js. Here: what this app adds to it (watch progress, history, skipping, the
+  // next episode, reporting to a Watch Party).
+  function storageKey(k) {
+    if (!['hs.audioChoice', 'hs.subsChoice'].includes(k)) return k;
+    const me = state.lib?.me;
+    const key = profile || (me?.remote && me.role !== 'owner' ? me.user : '');
+    return key ? k + '.' + key : k;
   }
+  const store = {
+    get: (k) => { try { return localStorage.getItem(storageKey(k)); } catch { return null; } },
+    set: (k, v) => { try { if (v == null) localStorage.removeItem(storageKey(k)); else localStorage.setItem(storageKey(k), v); } catch { /* private mode */ } },
+  };
+  const hosting = () => !!(WP.token && WP.info && WP.info.mine);
+  const player = HSPlayer.create({
+    root: $('#player'), store, toast,
+    defaults: viewer,
+    request: (fileId, query) => api(`/api/play/${fileId}?${query}`, hosting() ? { headers: { 'X-Party-Token': WP.token } } : undefined),
+    discard: stopLiveSession,
+    // Reports player events to the server's play.log (helps diagnose phones we can't see).
+    log: (event, details) => {
+      fetch('/api/clientlog', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event, ...details }), keepalive: true }).catch(() => {});
+    },
+    canControl: () => true,
+    control: {
+      play: () => { video.play().catch(() => {}); },
+      pause: () => video.pause(),
+      seek: (t) => { if (player.seekTo(t)) partyReport(true); },
+    },
+    speedLocked: hosting,
+    settings: () => (hosting() ? [{ label: 'Emote overlay', on: !reactsOff(), toggle: toggleReacts }] : []),
+    back: () => closePlayer(),
+    skip: () => { if (P.skipActive && P.skipActive.kind !== 'next') doSkip(P.skipActive); },
+    pickerOpen: () => !!(WP.quickPicker && WP.quickPicker.isOpen()),
+    closePicker: () => { const open = !!(WP.quickPicker && WP.quickPicker.isOpen()); if (open) WP.quickPicker.close(); return open; },
+    closeSide: () => { const open = isPlayerChatOpen(); if (open) { WP.collapsed = true; setPlayerChatOpen(false); } return open; },
+    closed: (e) => { if (e.key === 'Escape' && !$('#modal').hidden) closeDetails(); },
+  });
+  const { video, P, currentPosition, wake } = player;
+  Object.assign(P, { item: null, nextTimer: null, skipDismissed: new Set(), skipActive: null });
+  $('#react-layer').insertAdjacentHTML('afterend', '<div class="skip-wrap" id="skip-wrap" hidden></div><div class="next-up" id="next-up" hidden></div>');
 
   function episodeContext(item, fileId) {
     if (!item || item.type !== 'show') return { title: item ? item.title : '', sub: '', next: null };
@@ -668,288 +685,26 @@
     return { title: item.title, sub: e ? `S${e.season}:E${e.episode} “${e.title}”` : '', next: eps[i + 1] || null };
   }
 
-  function showMsg(html, spin) {
-    const m = $('#player-msg');
-    if (!html && !spin) { m.hidden = true; return; }
-    m.innerHTML = `${spin ? '<div class="spinner"></div>' : ''}${html || ''}`;
-    m.hidden = false;
-  }
-
-  // iOS only lets a video start with sound if play() was first called during a tap.
-  // Call this synchronously from tap handlers, before any await.
-  function primeVideo() {
-    if (P.primed) return;
-    P.primed = true;
-    try { video.load(); const p = video.play(); if (p) p.catch(() => {}); } catch { /* */ }
+  function fileOf(fileId) {
+    const it = P.item;
+    const files = it ? it.files || (it.seasons || []).flatMap((s) => s.episodes) : [];
+    return files.find((x) => x.id === fileId) || null;
   }
 
   async function playFile(fileId, { start = 0, audio, item } = {}) {
-    primeVideo();
+    player.prime(); // before anything else: iOS wants it during the tap
     clearTimeout(P.nextTimer); $('#next-up').hidden = true;
     P.skipDismissed = new Set(); hideSkip();
     if (P.fileId && P.fileId !== fileId) saveProgress(true);
-    P.fileId = fileId; P.item = item || P.item; P.retried = false;
+    P.item = item || P.item;
     showPlayerChat();
-    P.audio = audio !== undefined ? audio : savedAudio(fileAudioOf(fileId)); // undefined: the server's pick (original language)
-    const ctx = episodeContext(P.item, fileId);
-    $('#player-title').textContent = ctx.title;
-    $('#player-sub').textContent = ctx.sub;
     $('#player').hidden = false;
     setBehindPlayer(true);
     enterHistory('player');
     document.documentElement.classList.add('locked');
-    wake();
-    showMsg('Starting…', true);
-    await loadPlan(start);
-  }
-
-  async function loadPlan(start) {
-    const gen = ++P.planGen;
-    const caps = P.airplay ? AIRPLAY_CAPS : CAPS;
-    const qs = new URLSearchParams({ ...capsQuery(caps), start: Math.floor(start || 0) });
-    if (P.audio !== undefined) qs.set('audio', P.audio);
-    if (CAN_PICK_AUDIO && !P.airplay && !AUD.noPick.has(P.fileId)) qs.set('pick', '1');
-    if (P.noDirect.has(P.fileId)) qs.set('nodirect', '1');
-    if (P.noWhole.has(P.fileId)) qs.set('grow', '1');
-    // Sizes of HEVC/AV1 this device was found unable to show (see the picture check): the PC converts those for it.
-    if (!P.airplay) {
-      const lim = videoLimits();
-      for (const k of ['hevc', 'av1']) if (lim[k] !== undefined) { qs.set(`${k}max`, lim[k]); qs.set('maxh', '1080'); }
-    }
-    P.start = start || 0;
-    const hdrs = WP.token && WP.info && WP.info.mine ? { headers: { 'X-Party-Token': WP.token } } : undefined;
-    let plan;
-    try { plan = await api(`/api/play/${P.fileId}?${qs}`, hdrs); } catch (e) {
-      if (P.planGen !== gen || $('#player').hidden) return;
-      showMsg(`Couldn’t play this file.<br><small>${esc(e.message)}</small>`); return;
-    }
-    if (P.planGen !== gen || $('#player').hidden) {
-      const m = plan && plan.url && plan.url.match(/\/live\/([^/]+)\//);
-      if (m) post('/api/stop', { sid: m[1] }).catch(() => {});
-      return;
-    }
-    stopLiveSession();
-    P.plan = plan;
-    scrub.hidden = !(plan.duration > 1);
-    slider.max = Math.max(1, Math.ceil(plan.duration || 0) - 1);
-    slider.value = Math.max(0, Math.min(+slider.max, Math.round(start || 0)));
-    hidePreview();
-    P.offset = plan.offset || 0;
-    P.t0 = Date.now();
-    clog('plan', { kind: plan.kind, caps: P.airplay ? 'airplay' : CAPS, ua: navigator.userAgent.slice(0, 120) });
-    attach(plan, plan.kind === 'file' ? start : (plan.seekTo || 0));
-  }
-
-  const MODE_TEXT = {
-    direct: 'Direct play · original quality',
-    remux: 'Original quality (re-wrapped to play here)',
-    audio: 'Original video · sound converted to play here',
-    video: 'Converted video',
-  };
-  function modeText(plan) {
-    const [mode] = plan.mode.split('-');
-    let t = MODE_TEXT[mode] || mode;
-    if (P.airplay) t += ' · AirPlay';
-    return t;
-  }
-
-  // Plain subtitles (raised one line, sized & placed proportionally inside the painted film): public/subs-core.js, shared with Watch Party.
-  function liftCues(track) {
-    if (!track || !track.cues) return;
-    HSSubs.liftCues(track, !!(P.tracks && (P.tracks.get(track) || {}).dual), P.plan && P.plan.bars);
-    placeCues();
-  }
-  function placeCues() { HSSubs.placeCues(video, P.plan && P.plan.bars); }
-
-  // Chinese, Japanese and Korean subtitles need fonts made for their script (scriptOfLang, scriptOfCues: subs-core.js).
-  function applySubsScript() {
-    const showing = Array.from(video.textTracks).find((t) => t.mode === 'showing');
-    HSSubs.applySubsScript(video, showing && P.scripts && P.scripts.get(showing), showing && P.tracks && P.tracks.get(showing));
-  }
-
-  // Languages, merging two tracks (HSSubs.mergeVtt, subLangs, langOrder ...): public/subs-core.js, shared with the Watch Party room.
-  // Kong (Dec 14 2026): "select up to two subtitles to display at once ... English + Chinese or English + Korean
-  // (English on top)", and with two other languages the one first in the alphabet on top (Chinese above Korean). Then
-  // (same day): tick boxes instead of a list of every pair, "for future scalability". The Subtitles button's menu ticks
-  // up to two languages; two make one track from both tracks' text (ensureDual), the only pair that exists, so the
-  // iPhone's own full-screen menu lists it beside the single languages. Its lines are smaller and closer together
-  // (style.css, video.subs-dual) so four lines don't cover the picture.
-  /** A track's text, fetched once per video. */
-  function subText(src) {
-    if (!P.subTexts) P.subTexts = new Map();
-    if (!P.subTexts.has(src)) P.subTexts.set(src, fetch(src, { credentials: 'same-origin' }).then((r) => (r.ok ? r.text() : '')).catch(() => ''));
-    return P.subTexts.get(src);
-  }
-  const dualTrack = (key) => subTracks().find((t) => { const s = P.tracks && P.tracks.get(t); return !!(s && s.dual && s.dual.join('+') === key); });
-  /** The track showing languages x and y together (made once both texts are in and the file has loaded: see attach,
-   *  the iPhone refuses a file that has tracks before it loads). A pair made before is removed first. */
-  async function ensureDual(plan, x, y) {
-    const [a, b] = [x, y].sort(langOrder);
-    const key = `${a.base}+${b.base}`;
-    if (dualTrack(key)) return dualTrack(key);
-    const [ta, tb] = await Promise.all([subText(a.s.src), subText(b.s.src)]);
-    if (P.plan !== plan || !ta || !tb) return null;
-    if (video.readyState < 1) await new Promise((ok) => video.addEventListener('loadedmetadata', ok, { once: true }));
-    if (P.plan !== plan) return null;
-    if (dualTrack(key)) return dualTrack(key);
-    $$('track', video).forEach((el) => {
-      const s = P.tracks.get(el.track);
-      if (s && s.dual) {
-        const oldSrc = el.getAttribute('src');
-        el.track.mode = 'disabled';
-        el.remove();
-        if (oldSrc && oldSrc.startsWith('blob:')) {
-          URL.revokeObjectURL(oldSrc);
-          P.dualUrls = (P.dualUrls || []).filter((u) => u !== oldSrc);
-        }
-      }
-    });
-    const url = HSSubs.dualUrl(a, b, ta, tb);
-    P.dualUrls.push(url);
-    P.addTrack({ src: url, lang: a.base, label: `${a.name} + ${b.name}`, dual: [a.base, b.base] });
-    clog('subtitles-dual', { label: `${a.name} + ${b.name}` });
-    // Chrome runs its own pick of a track just after one is added; showing ours before that made it also show another
-    // language (Korean beside "English + Chinese"). So it's shown after that.
-    await new Promise((ok) => setTimeout(ok, 80));
-    return dualTrack(key) || null;
-  }
-  /** Two languages picked for this show before: made again for this video (the single-language default shows until then). */
-  async function restoreDual(plan) {
-    const saved = (subsChoices()[subsKey()] || {}).pick;
-    if (!saved || !saved.base || !saved.base.includes('+')) return;
-    const langs = subLangs((plan.subtitles || []).filter((s) => s.src));
-    const [x, y] = saved.base.split('+').map((b) => langs.find((l) => l.base === b));
-    if (!x || !y) return;
-    const gen = SUBS.gen;
-    const t = await ensureDual(plan, x, y);
-    if (!t || P.plan !== plan || SUBS.gen !== gen) return; // the viewer picked something else meanwhile
-    showSubTrack(t);
-    renderSubsButton();
-  }
-
-  async function attach(plan, seek) {
-    if (P.planCtl) { P.planCtl.abort(); P.planCtl = null; }
-    const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    P.planCtl = ctl;
-    const oncePlan = ctl ? { once: true, signal: ctl.signal } : { once: true };
-    stopAss();
-    // Remove tracks before resetting the video, or Chrome can leave the current subtitle line stuck on screen.
-    $$('track', video).forEach((t) => t.remove());
-    if (P.hls) { P.hls.destroy(); P.hls = null; }
-    P.gotMeta = false;
-    (P.dualUrls || []).forEach((u) => URL.revokeObjectURL(u));
-    P.dualUrls = [];
-    video.removeAttribute('src');
-    if (audioPlanLoaded(plan, oncePlan)) return;
-    SUBS.settleUntil = Date.now() + 60e3; // until the tracks are in (see applyDefaultSubs)
-    P.tracks = new Map(); // TextTrack -> subtitle entry (for styled tracks: their original script and fonts)
-    P.scripts = new Map(); // TextTrack -> 'zh-Hans' | 'zh-Hant' | 'ja' | 'ko' for Chinese, Japanese and Korean subtitles
-    const addTrack = (s) => {
-      const t = document.createElement('track');
-      const declared = s.dual ? null : scriptOfLang(s.lang, s.label);
-      t.kind = 'subtitles'; t.src = s.src; t.label = s.label; t.srclang = declared || (s.lang || 'und').slice(0, 3);
-      t.addEventListener('load', () => {
-        liftCues(t.track);
-        if (s.dual) return;
-        const seen = scriptOfCues(t.track);
-        if (seen) P.scripts.set(t.track, seen);
-        else if (P.scripts.get(t.track) && !/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(Array.from(t.track.cues || []).slice(0, 50).map((c) => c.text).join(''))) P.scripts.delete(t.track);
-        if (P.tracks.has(t.track)) updateAss();
-      });
-      video.appendChild(t);
-      P.tracks.set(t.track, s);
-      if (declared) P.scripts.set(t.track, declared);
-    };
-    // Subtitles inside an MP4 that plays directly: Safari lists those itself, other browsers don't.
-    // Add our copies only when the browser didn't, so each track shows up exactly once.
-    const embedded = (plan.subtitles || []).filter((s) => s.embedded);
-    // Apple's player hands <track> elements that exist when a file starts loading to the file itself, and the
-    // iPhone then refused every converted MP4 (code 4), while the same files played on a page without them.
-    // So there, files played directly get their subtitle tracks once the file has loaded.
-    const sidecar = (plan.subtitles || []).filter((s) => !s.embedded);
-    if (plan.kind === 'file' && APPLE_MEDIA && sidecar.length) {
-      video.addEventListener('loadedmetadata', () => { if (P.plan === plan) sidecar.forEach(addTrack); }, oncePlan);
-    } else { sidecar.forEach(addTrack); if (!APPLE_MEDIA) applyDefaultSubs(); } // Apple: picked once the file has loaded
-    P.addTrack = addTrack; P.subTexts = new Map();
-    renderSubsButton();
-    restoreDual(plan).catch((e) => clog('subtitles-dual-failed', { err: String((e && e.message) || e).slice(0, 160) }));
-    if (embedded.length) {
-      video.addEventListener('loadedmetadata', () => setTimeout(() => {
-        if (P.plan !== plan) return;
-        const ours = new Set(Array.from(video.querySelectorAll('track')).map((t) => t.track));
-        const inband = Array.from(video.textTracks).filter((t) => !ours.has(t) && (t.kind === 'subtitles' || t.kind === 'captions')).length;
-        clog('subtitles', { embedded: embedded.length, shownByBrowser: inband });
-        if (inband < embedded.length) embedded.forEach(addTrack);
-      }, 500), oncePlan);
-    }
-    const ctx = episodeContext(P.item, P.fileId);
-    $('#player-sub').textContent = [ctx.sub, modeText(plan)].filter(Boolean).join(' · ');
-    video.addEventListener('loadedmetadata', () => {
-      if (P.plan !== plan) return;
-      if (seek > 1) { try { video.currentTime = seek; } catch { /* */ } }
-      // Tracks the browser adds itself and our copies of them come within the next half second.
-      SUBS.settleUntil = Date.now() + 1500; applyDefaultSubs();
-      setTimeout(() => { if (P.plan === plan) applyDefaultSubs(); }, 700);
-    }, oncePlan);
-    if (plan.kind === 'hls' && (!CAPS.nativeHls || useHlsJs(plan))) {
-      try { await loadHlsJs(); } catch { showMsg('This browser needs hls.js, which failed to load.'); return; }
-      if (P.plan !== plan) return;
-      P.hls = new window.Hls({ maxBufferLength: 60, startPosition: seek > 1 ? seek : -1 });
-      P.hls.loadSource(plan.url);
-      P.hls.attachMedia(video);
-      P.hls.on(window.Hls.Events.ERROR, (_e, d) => {
-        if (!d.fatal || P.plan !== plan) return;
-        // hls.js couldn't play it here, but the browser's own player can (without a seek bar): use that for this file
-        if (CAPS.nativeHls && !P.noHlsJs.has(P.fileId)) {
-          P.noHlsJs.add(P.fileId);
-          clog('hlsjs-failed', { type: d.type, details: d.details });
-          loadPlan(currentPosition());
-          return;
-        }
-        onVideoError();
-      });
-    } else {
-      video.src = plan.url;
-      video.load();
-    }
-    // Ask to play right away: iPhones don't start loading a video until play is requested.
-    const started = video.play();
-    if (started) started.then(() => showMsg(null)).catch((e) => { clog('play-rejected', { name: e && e.name }); if (e && e.name === 'NotAllowedError') showMsg('Tap ▶ to start'); });
-    clearTimeout(P.watchdog);
-    P.watchdog = setTimeout(() => {
-      if (P.plan === plan && video.readyState < 3 && !video.error) {
-        clog('slow-start');
-        showMsg('Still loading. New downloads take a moment the first time.<br><small>Tap ▶ if it doesn’t start.</small>', true);
-      }
-    }, 15000);
-    clearInterval(P.saveTimer);
-    P.saveTimer = setInterval(() => { if (!video.paused) saveProgress(false); }, 10000);
-    startPicCheck(plan);
-  }
-
-  // A stream that is still being made (a new download re-wrapped as it plays, or a copy still being prepared) has no
-  // end yet, and Chrome's own HLS player shows it as live, with no seek bar. hls.js shows one that grows as the stream
-  // is made (a re-wrap runs many times faster than real time, so it soon covers the whole episode). Apple's player
-  // keeps its own (AirPlay and the iPhone's full-screen player need it), and so does a stream hls.js can't decode here.
-  const MSE_VIDEO = { h264: ['avc1.640028'], hevc: ['hvc1.2.4.L153.B0', 'hvc1.1.6.L150.90'], av1: ['av01.0.08M.10', 'av01.0.08M.08'] };
-  const MSE_AUDIO = { aac: 'mp4a.40.2', eac3: 'ec-3', ac3: 'ac-3', flac: 'flac', opus: 'opus', mp3: 'mp4a.40.34' };
-  function useHlsJs(plan) {
-    if (APPLE_MEDIA || !/-live$/.test(plan.mode) || P.noHlsJs.has(P.fileId)) return false;
-    const sent = plan.sent || {};
-    const a = sent.audio ? MSE_AUDIO[sent.audio] : '';
-    if (!window.MediaSource || !MediaSource.isTypeSupported || !MSE_VIDEO[sent.video] || a === undefined) return false;
-    return MSE_VIDEO[sent.video].some((v) => MediaSource.isTypeSupported(`video/mp4; codecs="${v}${a ? `,${a}` : ''}"`));
-  }
-
-  function loadHlsJs() {
-    if (window.Hls) return Promise.resolve();
-    return new Promise((resolve, reject) => {
-      const s = document.createElement('script');
-      s.src = window.__hlsV ? `/vendor/hls.min.js?v=${window.__hlsV}` : '/vendor/hls.min.js';
-      s.onload = resolve;
-      s.onerror = () => { s.remove(); reject(new Error('hls.js did not load')); };
-      document.head.appendChild(s);
-    });
+    const { title, sub } = episodeContext(P.item, fileId);
+    const f = fileOf(fileId);
+    await player.open(fileId, { start, audio, tracks: f && f.audio, fps: f && f.video && f.video.fps, key: P.item && P.item.key, title, sub });
   }
 
   // `wait`: returns a promise that settles once the PC has it (closing the player shows the new Resume point right away).
@@ -964,11 +719,11 @@
     return fetch(scoped('/api/progress'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {});
   }
 
-  function stopLiveSession() {
-    const p = P.plan;
-    const live = p && p.url && /^(?:\/m\/[\w-]+)?\/live\/([^/]+)\//.exec(p.url); // outside the home the address starts with /m/<key>
+  function stopLiveSession(plan) {
+    const live = plan && plan.url && /^(?:\/m\/[\w-]+)?\/live\/([^/]+)\//.exec(plan.url); // outside the home the address starts with /m/<key>
     if (live) post('/api/stop', { sid: live[1] }).catch(() => {});
   }
+  setInterval(() => { if (!video.paused) saveProgress(false); }, 10000);
 
   /** Keep Tab inside the player: the page behind it can't take focus while it is open. */
   function setBehindPlayer(on) {
@@ -982,7 +737,6 @@
   async function closePlayer(fromHistory) {
     if ($('#player').hidden || P.closing) return;
     P.closing = true;
-    P.planGen++;
     const key = (P.item && P.item.key) || state.detailsKey;
     const underneath = !$('#modal').hidden && state.detailsKey === key; // the page you started from is still open
     const keepScroll = underneath ? $('#modal').scrollTop : 0;
@@ -992,24 +746,10 @@
       else history.replaceState({ hs: 'details' }, '');
     }
     const saved = saveProgress(true, true);
-    stopLiveSession();
-    stopAss();
-    if (P.planCtl) { P.planCtl.abort(); P.planCtl = null; }
-    clearInterval(P.saveTimer); clearTimeout(P.nextTimer); clearTimeout(P.watchdog);
-    clearInterval(PIC.timer); hidePicChip();
-    clearTimeout(idleTimer); $('#player').classList.remove('idle');
-    // Remove tracks before resetting the video, or Chrome can leave the current subtitle line stuck on screen.
-    $$('track', video).forEach((t) => t.remove());
-    if (P.hls) { P.hls.destroy(); P.hls = null; }
-    setSpeed(1);
-    video.pause(); video.removeAttribute('src'); video.load();
-    (P.dualUrls || []).forEach((u) => URL.revokeObjectURL(u));
-    P.dualUrls = []; P.subTexts = null;
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-    hideAudioMenu(); hideSubsMenu(); hideSkip(); clearReactions(); showMsg('');
+    player.stop();
+    clearTimeout(P.nextTimer);
+    hideSkip(); clearReactions();
     partyStopped(); hidePlayerChat();
-    hidePreview(); scrub.hidden = true;
-    P.fileId = null; P.plan = null;
     setBehindPlayer(false);
     if (key) {
       await Promise.race([saved, new Promise((r) => setTimeout(r, 1500))]);
@@ -1038,536 +778,9 @@
   });
   if (history.state && history.state.hs) history.replaceState(null, ''); // a reload starts on the home screen
 
-  async function onVideoError() {
-    if (!P.fileId) return;
-    if (P.plan && P.plan.directOnly) {
-      const err = video.error;
-      showMsg(`This device can’t play this file directly${err ? ` (code ${err.code})` : ''}.<br><small>Direct-only mode is enabled on the server (no live conversion).</small>`);
-      return;
-    }
-    // The device refused the file itself (e.g. an iPhone turning down a converted MP4): play it as a stream instead.
-    if (P.plan && P.plan.kind === 'file' && !P.gotMeta && !P.noDirect.has(P.fileId)) {
-      P.noDirect.add(P.fileId);
-      clog('direct-refused', { code: video.error && video.error.code });
-      showMsg('Starting…', true);
-      await loadPlan(P.start);
-      return;
-    }
-    // A whole-title re-wrap (Dec 14 2026) that this device won't play: ask for the kind that grows as it is made.
-    if (P.plan && P.plan.whole && !P.noWhole.has(P.fileId)) {
-      P.noWhole.add(P.fileId);
-      clog('whole-refused', { code: video.error && video.error.code });
-      showMsg('Starting…', true);
-      await loadPlan(currentPosition());
-      return;
-    }
-    if (!P.retried) { // e.g. a temporary stream expired while paused: pick up where we were
-      P.retried = true;
-      showMsg('Reconnecting…', true);
-      await loadPlan(currentPosition());
-      return;
-    }
-    const err = video.error;
-    showMsg(`Playback failed${err ? ` (code ${err.code})` : ''}. Try again, or pick another version.`);
-  }
-
-  video.addEventListener('error', () => {
-    if (!video.getAttribute('src')) return;
-    clog('error', { code: video.error && video.error.code, msg: video.error && video.error.message });
-    onVideoError();
-  });
-  video.addEventListener('waiting', () => { if (!video.paused) showMsg('', true); if (P.plan) clog('waiting'); });
-  video.addEventListener('stalled', () => { if (P.plan) clog('stalled'); });
-  video.addEventListener('loadedmetadata', () => { P.gotMeta = true; if (P.plan) clog('loadedmetadata', { dur: Math.round(video.duration || 0) }); });
-
-  // Size the <video> box to the picture itself and keep subtitles proportional to the painted film height across
-  // windowed playback, native fullscreen, docked Watch Party chat, and letterboxed movies (shared helper in subs-core.js).
-  function placeVideoOverlays(dims) {
-    const player = $('#player');
-    const stage = $('#player-stage');
-    if (!player || player.hidden || !stage) return;
-    let vb; let vr;
-    if (dims && dims.cw && dims.ch) {
-      vb = Math.max(0, Math.round((dims.ch - dims.bh) / 2));
-      vr = Math.max(0, Math.round((dims.cw - dims.bw) / 2));
-    } else {
-      const pr = stage.getBoundingClientRect();
-      const box = video.getBoundingClientRect();
-      vb = box.height > 0 ? Math.max(0, Math.round(pr.bottom - box.bottom)) : 0;
-      vr = box.width > 0 ? Math.max(0, Math.round(pr.right - box.right)) : 0;
-    }
-    const changed = vb !== P.lastVBottom || vr !== P.lastVRight;
-    if (vb !== P.lastVBottom) { P.lastVBottom = vb; stage.style.setProperty('--v-bottom', `${vb}px`); }
-    if (vr !== P.lastVRight) { P.lastVRight = vr; stage.style.setProperty('--v-right', `${vr}px`); }
-    if (changed && ASS.inst && typeof ASS.inst.resize === 'function') {
-      try { ASS.inst.resize(); } catch { /* */ }
-    }
-  }
-  const scheduleVideoLayout = HSSubs.observeLayout(video, $('#player-stage'), () => P.plan && P.plan.bars, placeVideoOverlays);
-  // Full screen is the browser's own, from the button in the video's controls (Kong, Dec 7: one button, at the bottom).
-  // Styled subtitles can't be drawn over it, so they show as plain text there, as in the iPhone's full-screen player.
-  document.addEventListener('fullscreenchange', () => {
-    P.nativeFs = !!document.fullscreenElement && document.fullscreenElement === video;
-    if (P.nativeFs) { hideAudioMenu(); hideSubsMenu(); }
-    updateAss(); scheduleVideoLayout();
-  });
-
-  // Styled anime subtitles (ASS), drawn by libass (JASSUB) from the release's own script and fonts, so signs,
-  // fonts, colours and placement look exactly as released. The track is still picked in the player's own
-  // subtitle menu: its plain copy stays selected but hidden while the styled one is drawn, and shows instead
-  // where drawing isn't possible (the iPhone's own fullscreen player, AirPlay) or if the renderer can't start.
-  //
-  // Android: the renderer used to draw on a low-latency canvas, which Android put on screen as a black sheet with
-  // only the text visible. It now draws on a normal canvas (patched in vendor/jassub) and skips reading a video
-  // frame there. In case a device still blacks out, Android shows a short-lived "Black screen?" button for the first
-  // few times: a tap switches that device to the plain subtitles for good (?styled=1 in the address undoes it).
-  const ASS = { inst: null, url: null, offset: 0, gen: 0, broken: false, bad: new Set(), chipTimer: null };
-  function storageKey(k) {
-    if (!['hs.audioChoice', 'hs.subsChoice'].includes(k)) return k;
-    const me = state.lib?.me;
-    const key = profile || (me?.remote && me.role !== 'owner' ? me.user : '');
-    return key ? k + '.' + key : k;
-  }
-  const store = {
-    get: (k) => { try { return localStorage.getItem(storageKey(k)); } catch { return null; } },
-    set: (k, v) => { try { if (v == null) localStorage.removeItem(storageKey(k)); else localStorage.setItem(storageKey(k), v); } catch { /* private mode */ } },
-  };
-  if (/[?&]styled=1(&|$)/.test(location.search)) { store.set('hs.plainSubs', null); store.set('hs.subsChip', null); }
-  const plainOnly = () => ANDROID && store.get('hs.plainSubs') === '1';
-  function hideSubsChip() { clearTimeout(ASS.chipTimer); $('#subs-chip').hidden = true; }
-  function offerPlainSubs() {
-    const shown = Number(store.get('hs.subsChip') || 0);
-    if (shown >= 5) return; // five times without a tap: the styled layer works on this device
-    store.set('hs.subsChip', String(shown + 1));
-    $('#subs-chip').hidden = false;
-    clearTimeout(ASS.chipTimer);
-    ASS.chipTimer = setTimeout(hideSubsChip, 15000);
-  }
-  $('#subs-chip').addEventListener('click', () => {
-    store.set('hs.plainSubs', '1');
-    clog('styled-subs-declined');
-    stopAss();
-    toast('Plain subtitles on this device from now on');
-  });
-  // ------------------------------------------------------------ picture check (Android)
-  // Kong's Android tablet (Dec 2026) played X-Men DOFP (4K HEVC 10-bit) with sound over a black picture and no error:
-  // its Chrome says yes to HEVC, but the tablet doesn't show that file. So on Android, a file whose video is HEVC or AV1
-  // is checked once it plays: are pictures coming out (the browser's count of frames shown, and a tiny copy of the
-  // picture that isn't all black)? If not, the device is remembered as unable to show that codec at that size
-  // (localStorage hs.vmax, sent with every play as hevcmax/av1max) and the title restarts where it was as an H.264
-  // stream made on the PC's graphics card, 1080p at most. A "Black screen?" button covers the cases the check can't
-  // see (the first 5 HEVC/AV1 plays). ?pictest=1 in the address forgets what was learnt.
-  const PIC = { timer: null, chip: null, chipTimer: null, fellBack: new Set() };
-  if (/[?&]pictest=1(&|$)/.test(location.search)) { store.set('hs.vmax', null); store.set('hs.picChip', null); }
-  function videoLimits() { try { return JSON.parse(store.get('hs.vmax') || '{}') || {}; } catch { return {}; } }
-  function hidePicChip() { clearTimeout(PIC.chipTimer); if (PIC.chip) PIC.chip.hidden = true; }
-  function offerPicChip(plan) {
-    const shown = Number(store.get('hs.picChip') || 0);
-    if (shown >= 5) return; // five plays without a tap: this device shows these files
-    store.set('hs.picChip', String(shown + 1));
-    if (!PIC.chip) {
-      PIC.chip = document.createElement('button');
-      PIC.chip.className = 'subs-chip';
-      PIC.chip.style.top = 'calc(var(--safe-top) + 124px)'; // below the subtitles one, if both show
-      PIC.chip.textContent = 'Black screen? Tap to fix';
-      PIC.chip.addEventListener('click', () => picFallback('tapped'));
-      $('#player-stage').appendChild(PIC.chip);
-    }
-    PIC.chip.hidden = false;
-    clearTimeout(PIC.chipTimer);
-    PIC.chipTimer = setTimeout(hidePicChip, 20000);
-  }
-  function picFallback(why, info = {}) {
-    const plan = P.plan;
-    hidePicChip(); clearInterval(PIC.timer);
-    if (!plan || !P.fileId) return;
-    const codec = (plan.sent && plan.sent.video) || '';
-    if (!['hevc', 'av1'].includes(codec)) return;
-    const h = video.videoHeight || 2160;
-    const lim = videoLimits();
-    lim[codec] = [1440, 1080, 720, 480].find((x) => x < h) || 0; // the next size down still gets tried as is
-    store.set('hs.vmax', JSON.stringify(lim));
-    clog('picture-fallback', { why, codec, height: h, limit: lim[codec], ...info });
-    if (PIC.fellBack.has(P.fileId)) { showMsg('This device can’t show this video. Try it on another device.'); return; }
-    PIC.fellBack.add(P.fileId);
-    showMsg('Converting this video so this device can show it…', true);
-    loadPlan(currentPosition());
-  }
-  function startPicCheck(plan) {
-    clearInterval(PIC.timer); hidePicChip();
-    const codec = plan.sent && plan.sent.video;
-    if (!ANDROID || P.airplay || plan.directOnly || !['hevc', 'av1'].includes(codec)) return;
-    const cv = document.createElement('canvas'); cv.width = 32; cv.height = 18;
-    let cx = null; try { cx = cv.getContext('2d', { willReadFrequently: true }); } catch { /* */ }
-    let base = null; const lum = []; let seen = false;
-    const finish = (bad, why, extra) => {
-      clearInterval(PIC.timer);
-      clog('picture-check', { codec, w: video.videoWidth, h: video.videoHeight, lum: lum.slice(-8), ...extra, result: bad ? why : 'ok' });
-      if (bad) picFallback(why, extra);
-    };
-    PIC.timer = setInterval(() => {
-      if (P.plan !== plan) { clearInterval(PIC.timer); return; }
-      if (video.paused || video.seeking || video.readyState < 3) return;
-      const q = video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality() : null;
-      const now = { t: video.currentTime, shown: q ? q.totalVideoFrames - q.droppedVideoFrames : null, dropped: q ? q.droppedVideoFrames : null };
-      if (!base || now.t < base.t) { if (!base) offerPicChip(plan); base = now; return; }
-      if (cx && video.videoWidth) {
-        try {
-          cx.drawImage(video, 0, 0, 32, 18);
-          const d = cx.getImageData(0, 0, 32, 18).data;
-          let max = 0;
-          for (let i = 0; i < d.length; i += 4) max = Math.max(max, 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]);
-          lum.push(Math.round(max)); if (max > 40) seen = true;
-        } catch { /* the picture can't be read here */ }
-      }
-      const played = now.t - base.t;
-      if (played < 5) return;
-      const fps = now.shown === null ? null : (now.shown - base.shown) / played;
-      const extra = { played: Math.round(played), fps: fps === null ? null : Math.round(fps * 10) / 10, dropped: now.dropped === null ? null : now.dropped - base.dropped };
-      if (!video.videoWidth) return finish(true, 'no-size', extra);
-      if (fps !== null && fps < 3 && !seen) return finish(true, 'no-frames', extra);
-      if (seen) return finish(false, '', extra);
-      // A picture that stays black: only judged after 20 s, away from the very start and end of the title.
-      const pos = currentPosition(); const dur = (P.plan && P.plan.duration) || video.duration || 0;
-      if (played >= 20 && lum.length >= 15 && pos > 60 && (!dur || pos < dur - 300)) return finish(true, 'black', extra);
-      if (played >= 40) return finish(false, '', { ...extra, dark: true });
-    }, 1000);
-  }
-  function stopAss() {
-    ASS.gen += 1;
-    hideSubsChip();
-    video.classList.remove('ass-on');
-    if (ASS.inst) { const inst = ASS.inst; ASS.inst = null; ASS.url = null; ASS.offset = 0; inst.destroy().catch(() => {}); }
-  }
-  async function updateAss() {
-    applySubsScript();
-    const showing = Array.from(video.textTracks).find((t) => t.mode === 'showing');
-    const s = showing && P.tracks && P.tracks.get(showing);
-    // Styled subtitles that bring no fonts are shown plain: the renderer drew nothing for them (SpongeBob's English is
-    // plain captions stored as ASS: Kong, Dec 8 2026, "it appears for a splitsecond and just disappears"), and without
-    // fonts there is no styling to keep anyway. Chinese, Japanese or Korean ones also get the device's own fonts that way.
-    const noFonts = s && s.fontList && !s.fontList.length;
-    const drawable = s && s.ass && !plainOnly() && !ASS.broken && !ASS.bad.has(s.ass) && !P.nativeFs && !P.airplay && !noFonts;
-    if (!drawable) { stopAss(); return; }
-    const off = P.offset || 0;
-    if (ASS.inst && ASS.url === s.ass && ASS.offset === off) { video.classList.add('ass-on'); return; }
-    stopAss();
-    const gen = ASS.gen;
-    let JASSUB;
-    try { ({ default: JASSUB } = await import('/vendor/jassub/jassub.js')); } catch (e) {
-      ASS.broken = true; clog('styled-subs-unavailable', { err: String((e && e.message) || e).slice(0, 160) }); return;
-    }
-    const fonts = await fetch(s.fonts).then((r) => (r.ok ? r.json() : [])).catch(() => []);
-    if (gen !== ASS.gen) return;
-    s.fontList = fonts;
-    if (!fonts.length) { clog('styled-subs-plain', { reason: 'no fonts', script: (P.scripts && P.scripts.get(showing)) || undefined }); return; }
-    try {
-      const inst = new JASSUB({ video, subUrl: s.ass, fonts: fonts.map((x) => x.url), timeOffset: off, noColorCheck: ANDROID });
-      ASS.inst = inst; ASS.url = s.ass; ASS.offset = off;
-      await inst.ready;
-      if (gen !== ASS.gen) return;
-      video.classList.add('ass-on');
-      clog('styled-subs', { fonts: fonts.length, android: ANDROID || undefined });
-      if (ANDROID) offerPlainSubs();
-    } catch (e) {
-      if (gen !== ASS.gen) return;
-      ASS.bad.add(s.ass); stopAss();
-      clog('styled-subs-failed', { err: String((e && e.message) || e).slice(0, 160) });
-    }
-  }
-
-  // ------------------------------------------------------------ subtitles on by default
-  // Kong's rule (Dec 8 2026): English if the video has it, otherwise Chinese, otherwise none. A choice made in the
-  // subtitle menu is remembered on this device for that show or movie (Off included) and wins there: it is kept by
-  // language, not by track, so choosing Chinese in one episode starts every episode of that show in Chinese, and an
-  // episode without Chinese falls back to the rule. While a video's tracks are being
-  // added, Safari may also pick one itself from the phone's caption settings, so the pick is applied again on every
-  // track change for the first seconds; changes after that are the viewer's own.
-  const SUBS = { settleUntil: 0, logged: '', gen: 0 }; // gen: counts picks in the Subtitles menu
-  const subTracks = () => Array.from(video.textTracks).filter((t) => t.kind === 'subtitles' || t.kind === 'captions' || t.kind === 'forced');
-  function subInfo(t) { return HSSubs.subInfo(t, P.tracks && P.tracks.get(t), P.scripts && P.scripts.get(t)); }
-  const subsList = () => subTracks().map((t) => ({ t, ...subInfo(t) }));
-  const subsKey = () => (P.item && P.item.key) || P.fileId || '';
-  const subsChoices = () => HSSubs.readChoices(store);
-  function pickSubs() {
-    const lang = viewer().subtitles;
-    const fallback = lang === 'off' ? 'off' : lang ? { base: lang } : null;
-    return HSSubs.pickSubs(subsList(), subsChoices()[subsKey()]?.pick || fallback);
-  }
-  function applyDefaultSubs() {
-    if (!P.plan) return;
-    const { track, why } = pickSubs();
-    for (const t of subTracks()) {
-      if (t === track) { if (t.mode !== 'showing') t.mode = 'showing'; } else if (t.mode === 'showing') t.mode = 'disabled';
-    }
-    const note = `${P.fileId}|${track ? track.label : ''}`;
-    if (subTracks().length && SUBS.logged !== note) { SUBS.logged = note; clog('subtitles-default', { why, label: track ? track.label : null }); }
-  }
-  function rememberSubs() {
-    const key = subsKey(); const list = subTracks();
-    if (!key || !P.plan || !list.length || Date.now() < SUBS.settleUntil) return;
-    const on = list.find((t) => t.mode === 'showing');
-    const pick = on ? (({ base, script, label, forced }) => ({ base, script, label, forced }))(subInfo(on)) : 'off';
-    if (HSSubs.saveChoice(store, key, pick)) clog('subtitles-chosen', { label: on ? on.label : 'off' });
-  }
-  ['change', 'addtrack', 'removetrack'].forEach((ev) => video.textTracks.addEventListener(ev, () => {
-    if (Date.now() < SUBS.settleUntil) applyDefaultSubs(); else if (ev === 'change') rememberSubs();
-    updateAss();
-    // A track's cues are raised when it loads; one that loaded before Chrome had its cues gets it here (seen with the
-    // two-language track: it sat on the bottom edge, Kong, Dec 14 2026).
-    const on = subTracks().find((t) => t.mode === 'showing');
-    if (on && P.tracks && P.tracks.has(on) && on.cues && on.cues.length) liftCues(on);
-    renderSubsButton();
-    if (!$('#subs-menu').hidden) renderSubsMenu();
-  }));
-  video.addEventListener('webkitbeginfullscreen', () => { P.nativeFs = true; updateAss(); hideAudioMenu(); hideSubsMenu(); });
-  video.addEventListener('webkitendfullscreen', () => { P.nativeFs = false; updateAss(); });
-
-  // ------------------------------------------------------------ Subtitles button
-  // Top right, left of Audio: shows what's on ("English + Chinese", "Off"); its menu ticks up to two languages (Kong,
-  // Dec 14 2026). With two ticked the others wait until one is unticked. The phone's own full-screen menu still works
-  // and the button follows it.
-  $('.player-top').insertAdjacentHTML('beforeend', '<button type="button" class="audio-btn subs-btn" id="player-subs" aria-haspopup="menu" hidden>'
-    + '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/>'
-    + '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M7 13h4M13 13h4M7 16h7"/></svg><span></span></button>');
-  $('.player-top').insertAdjacentHTML('afterend', '<div class="audio-menu subs-menu" id="subs-menu" role="menu" aria-label="Subtitles" hidden></div>');
-  const SUB_MAX = 2;
-  const planLangs = () => (P.plan ? subLangs((P.plan.subtitles || []).filter((s) => s.src)) : []);
-  /** The languages on screen now, top first. */
-  function subsOn() {
-    const on = subTracks().find((t) => t.mode === 'showing');
-    const base = on ? subInfo(on).base : '';
-    return base ? base.split('+') : [];
-  }
-  const showSubTrack = (track) => HSSubs.showTrack(subTracks, track, () => SUBS.gen);
-  /** The plain track of one language: full subtitles before forced-only, plain before SDH. */
-  function singleTrack(base) { return HSSubs.singleOf(subsList(), base); }
-  function renderSubsButton() {
-    const b = $('#player-subs');
-    const langs = planLangs();
-    b.hidden = !langs.length;
-    const names = subsOn().map((x) => (langs.find((l) => l.base === x) || { name: x }).name);
-    const text = names.length ? names.join(' + ') : 'Off';
-    b.querySelector('span').textContent = text;
-    b.setAttribute('aria-label', `Subtitles: ${text}`);
-  }
-  function renderSubsMenu() {
-    const langs = planLangs(); const on = subsOn(); const full = on.length >= SUB_MAX;
-    const box = (checked) => `<span class="box${checked ? ' on' : ''}" aria-hidden="true">${checked ? '✓' : ''}</span>`;
-    $('#subs-menu').innerHTML = `<div class="audio-head">Subtitles <span class="subs-hint">· up to ${SUB_MAX}</span></div>`
-      + `<button type="button" role="menuitemradio" aria-checked="${!on.length}" data-sub="off"><span class="tick">${on.length ? '' : '✓'}</span><span class="audio-name">Off</span></button>`
-      + langs.map((l) => { const c = on.includes(l.base); const dim = full && !c;
-        return `<button type="button" role="menuitemcheckbox" aria-checked="${c}"${dim ? ' aria-disabled="true" title="Untick one first"' : ''} data-sub="${esc(l.base)}">${box(c)}<span class="audio-name">${esc(l.name)}</span></button>`; }).join('');
-  }
-  function hideSubsMenu() { $('#subs-menu').hidden = true; }
-  async function toggleSub(base) {
-    if (!P.plan) return;
-    let on = subsOn();
-    if (base === 'off') on = [];
-    else if (on.includes(base)) on = on.filter((b) => b !== base);
-    else if (on.length >= SUB_MAX) { toast(`Up to ${SUB_MAX} subtitles at once: untick one first`); return; }
-    else on = [...on, base];
-    return setSubs(on);
-  }
-  /** Shows these languages (none, one or two), or one exact track. */
-  async function setSubs(on, track = on.length === 1 ? singleTrack(on[0]) : null) {
-    SUBS.settleUntil = 0; const gen = ++SUBS.gen; // the viewer's own pick from here on
-    if (on.length < 2) showSubTrack(track);
-    else {
-      const langs = planLangs(); const x = langs.find((l) => l.base === on[0]); const y = langs.find((l) => l.base === on[1]);
-      const plan = P.plan;
-      const t = x && y ? await ensureDual(plan, x, y) : null;
-      if (P.plan !== plan || SUBS.gen !== gen) return;
-      if (t) showSubTrack(t); else toast('Couldn’t load those subtitles');
-    }
-    renderSubsButton();
-    if (!$('#subs-menu').hidden) renderSubsMenu();
-  }
-  /** The C key: subtitles off, or back to what was on before. */
-  async function flipSubs() {
-    if (!planLangs().length) { if (P.plan) toast('No subtitles for this video'); return; }
-    if (subTracks().some((t) => t.mode === 'showing')) await setSubs([]);
-    else {
-      const lang = viewer().subtitles;
-      const { bases = [], track } = HSSubs.subsToRestore(subsList(), subsChoices()[subsKey()], lang && lang !== 'off' ? { base: lang } : null);
-      await setSubs(bases, track);
-    }
-    toast(`Subtitles: ${$('#player-subs span').textContent}`);
-  }
-  $('#player-subs').addEventListener('click', (e) => {
-    e.stopPropagation();
-    hideAudioMenu();
-    if (WP.quickPicker) WP.quickPicker.close();
-    if ($('#subs-menu').hidden) { renderSubsMenu(); $('#subs-menu').hidden = false; } else hideSubsMenu();
-    wake();
-  });
-  $('#subs-menu').addEventListener('click', (e) => {
-    e.stopPropagation();
-    const b = e.target.closest('[data-sub]');
-    if (!b) return;
-    if (b.getAttribute('aria-disabled') === 'true') { toast(`Up to ${SUB_MAX} subtitles at once: untick one first`); return; }
-    toggleSub(b.dataset.sub);
-  });
-  document.addEventListener('click', (e) => { if (!$('#subs-menu').hidden && !e.target.closest('#subs-menu,#player-subs')) hideSubsMenu(); });
-
-  // ------------------------------------------------------------ audio tracks
-  // A video with several audio tracks (an anime with Japanese and English, a movie with a commentary) gets an Audio
-  // button. It starts in the title's original language (the server picks it: Japanese for anime) unless a track was
-  // picked before for that show or movie on this device; a pick here or in the iPhone's own audio menu is remembered.
-  // Safari (iPhone, iPad, Mac) switches tracks inside the file it is playing, so direct play stays direct and its
-  // full-screen player's audio menu works too. Left alone it would start in the phone's own language, so the pick is
-  // applied once the file has loaded. Other browsers (Chrome on Android) only play a file's default track: another
-  // track comes as a lossless stream holding just that one, and so does a track sent to an AirPlay TV.
-  const CAN_PICK_AUDIO = 'audioTracks' in HTMLMediaElement.prototype;
-  // The Audio button (top right, showing the language playing) and its menu below the top bar.
-  $('.player-top').insertAdjacentHTML('beforeend', '<button type="button" class="audio-btn" id="player-audio" aria-haspopup="menu" hidden>'
-    + '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M3 9.5v5h3.6l4.4 4.1V5.4L6.6 9.5z"/>'
-    + '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M14.5 9a4.2 4.2 0 0 1 0 6M17.2 6.4a8 8 0 0 1 0 11.2"/></svg><span></span></button>');
-  $('.player-top').insertAdjacentHTML('afterend', '<div class="audio-menu" id="audio-menu" role="menu" aria-label="Audio" hidden></div>');
-  // inband: the stream is the whole file, with every track. Safari switches those itself, except while the video
-  // plays on an AirPlay TV, which plays the file on its own.
-  const AUD = { tracks: [], sel: 0, inband: false, settleUntil: 0, noPick: new Set(), logged: '', fixed: '' };
-  const inbandNow = () => AUD.inband && !P.airplay;
-  const audioKey = () => (P.item && P.item.key) || P.fileId || '';
-  const audioChoices = () => HSSubs.readChoices(store, 'hs.audioChoice');
-  function fileOf(fileId) {
-    const it = P.item;
-    const files = it ? it.files || (it.seasons || []).flatMap((s) => s.episodes) : [];
-    return files.find((x) => x.id === fileId) || null;
-  }
-  function fileAudioOf(fileId) { const f = fileOf(fileId); return f ? f.audio : null; }
-  // The track picked before for this show or movie, found again in this file by language (and name).
-  function savedAudio(list) {
-    const saved = audioChoices()[audioKey()]?.pick || (viewer().audio && { lang: viewer().audio });
-    if (!saved || !list || list.length < 2) return undefined;
-    const same = list.filter((a) => (saved.lang ? a.lang === saved.lang : a.name === saved.name) && !!a.extra === !!saved.extra);
-    const hit = same.find((a) => a.detail === saved.detail) || same[0];
-    return hit ? hit.index : undefined;
-  }
-  function rememberAudio(i, how) {
-    const a = AUD.tracks[i]; const key = audioKey();
-    if (!a || !key) return;
-    HSSubs.saveChoice(store, key, { lang: a.lang || null, name: a.name, detail: a.detail, extra: !!a.extra }, 'hs.audioChoice');
-    clog('audio-chosen', { label: a.label, how });
-  }
-
-  // Safari lists a file's audio tracks in file order. If the languages don't line up, match by language instead.
-  const browserAudio = () => (CAN_PICK_AUDIO && video.audioTracks ? Array.from(video.audioTracks) : []);
-  const baseLang = (code) => { try { return code ? new Intl.Locale(code).language : null; } catch { return String(code).toLowerCase().split(/[-_]/)[0]; } };
-  function browserTrack(i) {
-    const list = browserAudio(); const want = AUD.tracks[i];
-    if (!want || !list.length) return null;
-    const agree = (t, a) => { const l = baseLang(t.language); return !l || l === 'und' || !a.lang || l === a.lang; };
-    if (list.length === AUD.tracks.length && list.every((t, k) => agree(t, AUD.tracks[k]))) return list[i];
-    if (!want.lang) return null;
-    const nth = AUD.tracks.slice(0, i).filter((a) => a.lang === want.lang).length;
-    return list.filter((t) => baseLang(t.language) === want.lang)[nth] || null;
-  }
-  // Turn on file track i, then turn off any other (some files mark several tracks to play at once).
-  function enableAudio(i) {
-    const t = browserTrack(i);
-    if (!t) return false;
-    if (!t.enabled) t.enabled = true;
-    for (const o of browserAudio()) if (o !== t && o.enabled) o.enabled = false;
-    return true;
-  }
-
-  function audioPlanLoaded(plan, oncePlan) {
-    const a = plan.audio;
-    AUD.tracks = a ? a.tracks : []; AUD.sel = a ? a.selected : 0;
-    AUD.inband = !!(a && a.inband) && CAN_PICK_AUDIO;
-    AUD.settleUntil = Date.now() + 60e3; // until the file has loaded
-    if (a) P.audio = a.selected; // a reconnect, seek or AirPlay switch keeps this track
-    hideAudioMenu();
-    $('#player-audio').hidden = AUD.tracks.length < 2;
-    renderAudioButton();
-    if (!a) return false;
-    // The player opened without the show's details (quick resume): a track picked before is found here instead.
-    const want = savedAudio(AUD.tracks);
-    if (want !== undefined && want !== AUD.sel && AUD.fixed !== P.fileId) {
-      AUD.fixed = P.fileId;
-      if (inbandNow() && AUD.tracks[want].ok !== false) { AUD.sel = want; P.audio = want; renderAudioButton(); }
-      else if (!plan.directOnly) { P.audio = want; setTimeout(() => { if (P.plan === plan) loadPlan(P.start); }, 0); return true; }
-    }
-    if (!inbandNow()) return false;
-    video.addEventListener('loadedmetadata', () => {
-      if (P.plan !== plan) return;
-      AUD.settleUntil = Date.now() + 1500;
-      applyAudioPick();
-      setTimeout(() => {
-        if (P.plan !== plan || !inbandNow() || plan.directOnly || browserTrack(AUD.sel)) return;
-        // Safari didn't list this file's tracks as expected: play a stream holding only the chosen track instead.
-        clog('audio-inband-missing', { listed: browserAudio().length, tracks: AUD.tracks.length });
-        AUD.noPick.add(P.fileId);
-        loadPlan(currentPosition());
-      }, 1600);
-    }, oncePlan || { once: true });
-    return false;
-  }
-  function applyAudioPick() {
-    if (!inbandNow() || !P.plan || !enableAudio(AUD.sel)) return;
-    const note = `${P.fileId}|${AUD.sel}`;
-    if (AUD.logged !== note) { AUD.logged = note; clog('audio-default', { label: (AUD.tracks[AUD.sel] || {}).label, listed: browserAudio().length }); }
-  }
-  if (CAN_PICK_AUDIO) {
-    video.audioTracks.addEventListener('addtrack', applyAudioPick);
-    video.audioTracks.addEventListener('change', () => {
-      if (!inbandNow() || !P.plan) return;
-      if (Date.now() < AUD.settleUntil) { applyAudioPick(); return; }
-      // Picked in Safari's own audio menu (inline or full screen): remember it like a pick in ours.
-      const on = browserAudio().filter((t) => t.enabled);
-      if (on.length !== 1) return;
-      const i = AUD.tracks.findIndex((_a, k) => browserTrack(k) === on[0]);
-      if (i < 0 || i === AUD.sel) return;
-      AUD.sel = i; P.audio = i;
-      rememberAudio(i, 'native-menu');
-      renderAudioButton();
-      if (!$('#audio-menu').hidden) renderAudioMenu();
-    });
-  }
-
-  function renderAudioMenu() {
-    $('#audio-menu').innerHTML = `<div class="audio-head">Audio</div>${AUD.tracks.map((a, i) => `<button type="button" role="menuitemradio" aria-checked="${i === AUD.sel}" data-audio="${i}" title="${esc(a.label)}">`
-      + `<span class="tick">${i === AUD.sel ? '✓' : ''}</span><span class="audio-name">${esc(a.name)}<small>${esc(a.detail)}</small></span></button>`).join('')}`;
-  }
-  function hideAudioMenu() { $('#audio-menu').hidden = true; }
-  // A track's name, with its details when another track has the same language (six Japanese tracks on one Blu-ray).
-  function trackText(a) {
-    if (!a.detail || AUD.tracks.filter((x) => x.name === a.name).length < 2) return a.name;
-    const t = `${a.name} · ${a.detail.replace(/\s*\([^)]*\)/g, '')}`; // without a commentary's cast list
-    return t.length > 60 ? t.slice(0, 60).replace(/\s+\S*$/, '') : t;
-  }
-  function renderAudioButton() {
-    const a = AUD.tracks[AUD.sel]; const b = $('#player-audio');
-    b.querySelector('span').textContent = a ? a.name : 'Audio';
-    b.setAttribute('aria-label', a ? `Audio: ${a.name}` : 'Audio');
-  }
-  async function chooseAudio(i) {
-    hideAudioMenu();
-    const a = AUD.tracks[i];
-    if (!a || !P.plan) return;
-    rememberAudio(i, 'menu');
-    if (i === AUD.sel) return;
-    if (inbandNow() && a.ok !== false && enableAudio(i)) { AUD.sel = i; P.audio = i; renderAudioButton(); toast(`Audio: ${trackText(a)}`); return; }
-    if (P.plan.directOnly) { toast('Audio conversion is disabled in direct-only mode'); return; }
-    // This stream holds one track: get one with the chosen track, from the same moment.
-    P.audio = i;
-    showMsg(`Switching to ${esc(trackText(a))}…`, true);
-    await loadPlan(currentPosition());
-  }
-  $('#player-audio').addEventListener('click', (e) => {
-    e.stopPropagation();
-    hideSubsMenu();
-    if (WP.quickPicker) WP.quickPicker.close();
-    if ($('#audio-menu').hidden) { renderAudioMenu(); $('#audio-menu').hidden = false; } else hideAudioMenu();
-    wake();
-  });
-  $('#audio-menu').addEventListener('click', (e) => { const b = e.target.closest('[data-audio]'); if (b) chooseAudio(Number(b.dataset.audio)); });
-  document.addEventListener('click', (e) => { if (!$('#audio-menu').hidden && !e.target.closest('#audio-menu,#player-audio')) hideAudioMenu(); });
-  video.addEventListener('playing', () => { showMsg(null); P.retried = false; clearTimeout(P.watchdog); clearTimeout(P.nextTimer); $('#next-up').hidden = true; if (P.plan) clog('playing'); updateSkip(); wake(); });
+  video.addEventListener('playing', () => { clearTimeout(P.nextTimer); $('#next-up').hidden = true; updateSkip(); });
   video.addEventListener('seeking', () => { clearTimeout(P.nextTimer); $('#next-up').hidden = true; });
-  video.addEventListener('play', wake);
-  video.addEventListener('pause', () => { saveProgress(false); wake(); });
+  video.addEventListener('pause', () => saveProgress(false));
   video.addEventListener('timeupdate', updateSkip);
   video.addEventListener('seeked', updateSkip);
 
@@ -1607,18 +820,7 @@
       playFile(act.next.id, { item: P.item });
       return;
     }
-    seekTo(act.end);
-  }
-  function seekTo(target) {
-    if (!P.plan) return;
-    const rel = target - (P.offset || 0);
-    const sk = video.seekable;
-    if (rel >= 0 && (P.plan.kind === 'file' || P.plan.whole || (sk.length && rel <= sk.end(sk.length - 1) + 1))) {
-      try { video.currentTime = rel; } catch { /* */ }
-      partyReport(true);
-    } else {
-      loadPlan(target);
-    }
+    if (player.seekTo(act.end)) partyReport(true);
   }
   function updateSkip() {
     const act = activeSkipAt(currentPosition());
@@ -1629,7 +831,6 @@
     if (!act) { w.hidden = true; w.innerHTML = ''; return; }
     w.innerHTML = `<button type="button" class="skip-btn${act.kind === 'next' ? ' primary' : ''}" id="skip-go">${act.kind === 'next' ? ICON_PLAY : ICON_SKIP}<span>${esc(act.label)}</span>${act.sub ? `<small>${esc(act.sub)}</small>` : ''}</button>`
       + `<button type="button" class="skip-dismiss" id="skip-x" aria-label="Dismiss">${ICON_CLOSE}</button>`;
-    placeVideoOverlays();
     w.hidden = false;
     $('#skip-go').onclick = () => doSkip(act);
     $('#skip-x').onclick = () => { P.skipDismissed.add(act.id); hideSkip(); };
@@ -1652,181 +853,6 @@
     box.hidden = false; tick();
   });
 
-  // AirPlay: if the TV can't decode what we're sending (AV1, very high bitrate), switch streams.
-  if (window.WebKitPlaybackTargetAvailabilityEvent) {
-    video.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', async () => {
-      const wireless = !!video.webkitCurrentPlaybackTargetIsWireless;
-      if (wireless === P.airplay) return;
-      P.airplay = wireless;
-      updateAss(); // the TV gets the video alone: its plain subtitles take over
-      if (!P.plan || P.plan.directOnly) return;
-      const sent = P.plan.sent || {};
-      const caps = wireless ? AIRPLAY_CAPS : CAPS;
-      const fits = (sent.video === 'h264' || (sent.video === 'hevc' && caps.hevc) || (sent.video === 'av1' && caps.av1))
-        && (!caps.maxbr || !sent.bitrate || sent.bitrate <= caps.maxbr);
-      // The TV plays a file's default audio track: another track goes to it as a stream holding just that one.
-      // Back on the phone, a stream that was only needed for that becomes the file itself again.
-      const au = P.plan.audio;
-      const audioForTv = wireless && au && au.inband && (AUD.sel !== au.fileDefault || !au.singleDefault);
-      const audioBack = !wireless && au && au.directWithPick && CAN_PICK_AUDIO && !AUD.noPick.has(P.fileId);
-      if (!fits || audioForTv || audioBack || (!wireless && P.plan.mode.startsWith('video'))) {
-        toast(wireless ? 'Switching to a TV-friendly stream…' : 'Back to full quality on this device…');
-        await loadPlan(currentPosition());
-      }
-    });
-  }
-
-  // auto-hide the top bar while playing (docked Watch Party chat lives outside #player-stage so typing in chat won't wake it)
-  let idleTimer = null;
-  const scrub = $('#scrub'), slider = $('input', scrub), tip = $('#scrub-tip');
-  let dragging = false, requested = '', previewSeq = 0, shownSeq = 0, previewTimer = null, releaseTimer;
-  function hidePreview() {
-    clearTimeout(previewTimer);
-    clearTimeout(releaseTimer);
-    previewTimer = null;
-    shownSeq = previewSeq; // pictures still on their way are not wanted any more
-    requested = '';
-    dragging = false;
-    tip.hidden = true;
-    $('img', tip).hidden = true;
-  }
-  function previewAt(seconds) {
-    if (!P.fileId || !Number.isFinite(seconds)) return;
-    const max = Math.max(1, +slider.max || 1);
-    const t = Math.max(0, Math.min(max, Math.round(seconds)));
-    const width = slider.clientWidth;
-    if (!width) return;
-    const stamp = new Date(t * 1000).toISOString().slice(t >= 3600 ? 11 : 14, 19);
-    tip.hidden = false;
-    $('output', tip).textContent = stamp;
-    tip.style.left = Math.max(100, Math.min(width - 100, width * t / max)) + 'px';
-    const url = '/api/preview/' + encodeURIComponent(P.fileId) + '?at=' + (t - t % 5);
-    if (requested === url) return;
-    requested = url;
-    $('img', tip).classList.add('stale'); // the last picture stays, dimmed, until the one for this spot arrives
-    if (previewTimer) return; // the timer already running asks for the newest spot
-    previewTimer = setTimeout(() => {
-      previewTimer = null;
-      const want = requested, seq = ++previewSeq;
-      const img = new Image();
-      img.alt = '';
-      img.onload = () => {
-        if (seq <= shownSeq) return;
-        shownSeq = seq;
-        if (want !== requested) img.className = 'stale';
-        $('img', tip).replaceWith(img);
-      };
-      img.onerror = () => { if (want === requested) requested = ''; }; // the next move asks again
-      img.src = want;
-    }, 100);
-  }
-  slider.onpointerdown = () => { clearTimeout(releaseTimer); dragging = true; previewAt(+slider.value); };
-  slider.onpointermove = e => {
-    if (dragging) return;
-    const bounds = slider.getBoundingClientRect();
-    if (!bounds.width) return;
-    previewAt(slider.max * Math.max(0, Math.min(1, (e.clientX - bounds.left) / bounds.width)));
-  };
-  slider.oninput = () => { clearTimeout(releaseTimer); dragging = true; previewAt(+slider.value); };
-  slider.onchange = () => { const target = +slider.value; hidePreview(); seekTo(target); };
-  slider.onpointerleave = () => { if (!dragging) hidePreview(); };
-  slider.onpointerup = () => {
-    clearTimeout(releaseTimer); releaseTimer = setTimeout(hidePreview, 120);
-    setTimeout(() => slider.blur()); // after the change event; a focused seek bar would never fade out
-  };
-  slider.onpointercancel = slider.onblur = hidePreview;
-  video.addEventListener('timeupdate', () => { if (!dragging) slider.value = currentPosition(); });
-  function canIdle() {
-    return !video.paused && !dragging && $('#audio-menu').hidden && $('#subs-menu').hidden && !(WP.quickPicker && WP.quickPicker.isOpen());
-  }
-  function wake() {
-    $('#player').classList.remove('idle');
-    clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => {
-      if (canIdle()) $('#player').classList.add('idle');
-    }, 2500);
-  }
-  ['pointermove', 'touchstart', 'keydown'].forEach((ev) => $('#player-stage').addEventListener(ev, wake, { passive: true }));
-  $('#player-stage').addEventListener('pointerleave', () => {
-    clearTimeout(idleTimer);
-    if (canIdle()) $('#player').classList.add('idle');
-  });
-  $('#player-close').onclick = () => closePlayer();
-  function toggleFullscreen() {
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-    else if ($('#player-stage').requestFullscreen) $('#player-stage').requestFullscreen().catch(() => {});
-    else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen();
-  }
-  // Playback speed. A new stream starts at the default speed, so that follows along until the player closes. Watch Party
-  // guests expect the host at 1x: hosting holds it there, also when a browser's own menu (Firefox, Safari) changes it.
-  const hosting = () => !!(WP.token && WP.info && WP.info.mine);
-  function setSpeed(rate) { video.defaultPlaybackRate = rate; video.playbackRate = rate; }
-  const speedLocked = () => toast('Speed stays at 1× while you host a Watch Party');
-  video.addEventListener('ratechange', () => {
-    if (hosting() && video.playbackRate !== 1) { setSpeed(1); speedLocked(); } else video.defaultPlaybackRate = video.playbackRate;
-  });
-  function stepSpeed(dir) {
-    if (hosting()) { speedLocked(); return; }
-    setSpeed(Math.max(0.25, Math.min(2, Math.round(video.playbackRate * 4 + dir) / 4)));
-    toast(`Speed ${video.playbackRate}×`);
-  }
-  /** One picture forward (1) or back (-1) while paused. A held key waits for each picture to show. */
-  function stepFrame(dir) {
-    if (!P.plan || !video.paused || video.seeking) return;
-    const f = fileOf(P.fileId);
-    const to = HSSubs.frameTime(video.currentTime, dir, f && f.video && f.video.fps, video.duration);
-    if (to !== video.currentTime) video.currentTime = to;
-  }
-  // A focused <video controls> also acts on these keys itself; stop that so only the shortcuts below run.
-  video.addEventListener('keydown', (e) => {
-    if (![' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
-    if (e.ctrlKey || e.metaKey || e.altKey) e.stopImmediatePropagation(); // not cancelled: the browser still needs Alt+Left
-    else e.preventDefault();
-  }, true);
-  // While one of the video's own buttons (mute, full screen) has focus, Chrome keeps every key from the page. So once a
-  // clicked one has done its job, drop its focus. Not at once: that would close the video's ⋮ menu.
-  let tabbing = false, videoTabbed = false, dropTimer;
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Tab') { tabbing = true; setTimeout(() => { tabbing = false; }); }
-  }, true);
-  video.addEventListener('focusin', () => {
-    videoTabbed = tabbing;
-    hideAudioMenu(); hideSubsMenu(); // clicks on the video's own buttons don't reach the page either
-  });
-  const dropVideoFocus = () => {
-    clearTimeout(dropTimer);
-    dropTimer = setTimeout(() => { if (!videoTabbed) video.blur(); }, 300);
-  };
-  ['volumechange', 'play', 'pause', 'seeked', 'ratechange', 'enterpictureinpicture', 'leavepictureinpicture'].forEach((ev) => video.addEventListener(ev, dropVideoFocus));
-  document.addEventListener('fullscreenchange', dropVideoFocus);
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !$('#player').hidden && WP.quickPicker && WP.quickPicker.isOpen()) { WP.quickPicker.close(); wake(); return; }
-    if (e.target && e.target.closest && e.target.closest('.em-picker')) return; // Escape closes emote picker without collapsing chat
-    if (!$('#player').hidden && e.key === 'Escape' && !$('#audio-menu').hidden) { hideAudioMenu(); wake(); return; }
-    if (!$('#player').hidden && e.key === 'Escape' && !$('#subs-menu').hidden) { hideSubsMenu(); wake(); return; }
-    if (e.key === 'Escape' && !$('#player').hidden && isPlayerChatOpen()) { WP.collapsed = true; setPlayerChatOpen(false); wake(); return; }
-    if (e.target && e.target.closest && e.target.closest('.wp-send, .wp-linkbox')) return; // typing in Watch Party chat
-    if ($('#player').hidden) { if (e.key === 'Escape' && !$('#modal').hidden) closeDetails(); return; }
-    if (e.key === 'Escape' && !document.fullscreenElement) { closePlayer(); return; }
-    if (e.target && (e.target.matches('input:not([type="range"]), textarea, select') || e.target.isContentEditable)) return;
-    if (e.ctrlKey || e.metaKey || e.altKey) return; // the browser's own shortcuts (Ctrl+F, Alt+Left)
-    const key = e.key.toLowerCase();
-    if (key === ' ' && e.target.matches('button, a')) return; // reached with Tab: Space presses it
-    const volume = { arrowup: 1, arrowdown: -1 }[key];
-    if (volume && e.target.closest('[role="log"]')) return; // these scroll the chat
-    if (volume || [' ', 'arrowleft', 'arrowright'].includes(key)) e.preventDefault(); // the seek bar would move by a second itself
-    if (key === 'arrowright' || key === 'l') { seekTo(currentPosition() + 10); wake(); }
-    if (key === 'arrowleft' || key === 'j') { seekTo(Math.max(0, currentPosition() - 10)); wake(); }
-    if (volume) { toast(HSSubs.stepVolume(video, volume)); wake(); }
-    if (key === ',' || key === '.') { stepFrame(key === '.' ? 1 : -1); wake(); }
-    if (e.repeat) return; // held down: only seeking, volume and single pictures repeat
-    if (key === ' ' || key === 'k') video.paused ? video.play() : video.pause();
-    if (key === 'm') { video.muted = !video.muted; toast(video.muted ? 'Muted' : 'Sound on'); wake(); }
-    if (key === 'c') { flipSubs(); wake(); }
-    if (key === '<' || key === '>') { stepSpeed(key === '>' ? 1 : -1); wake(); }
-    if (key === 'f') toggleFullscreen();
-    if (key === 's' && P.skipActive && P.skipActive.kind !== 'next') doSkip(P.skipActive);
-  });
   window.addEventListener('pagehide', () => saveProgress(true));
 
   // ------------------------------------------------------------ sharing outside the home
@@ -2054,7 +1080,7 @@
     }
     if (t.dataset.close !== undefined) return closeDetails();
     if (t.dataset.play) {
-      primeVideo();
+      player.prime();
       const it = state.byKey.get(t.dataset.play);
       if (it && it.resume && t.dataset.season == null) return quickResume(it);
       return openDetails(t.dataset.play, t.dataset.season != null ? Number(t.dataset.season) : undefined).then((ok) => { if (ok && $('#d-play')) $('#d-play').click(); });
@@ -2062,7 +1088,7 @@
     if (t.dataset.info) return openDetails(t.dataset.info, t.dataset.season != null ? Number(t.dataset.season) : undefined);
     if (t.dataset.key) {
       const it = state.byKey.get(t.dataset.key);
-      if (t.dataset.resume && it && it.resume) { primeVideo(); return quickResume(it); }
+      if (t.dataset.resume && it && it.resume) { player.prime(); return quickResume(it); }
       return openDetails(t.dataset.key, t.dataset.season != null ? Number(t.dataset.season) : undefined);
     }
   });
@@ -2114,8 +1140,7 @@
     const was = WP.info;
     if (!info || !info.mine) { if (WP.token) { WP.token = ''; store.set('hs.party.host', ''); } }
     WP.info = info;
-    if (hosting()) { setSpeed(1); video.setAttribute('controlslist', 'noplaybackrate'); } // hides the speed in Chrome's and Edge's menu
-    else video.removeAttribute('controlslist');
+    if (hosting()) player.setSpeed(1);
     const sig = JSON.stringify([info && info.id, info && info.title, info && info.sub, info && info.mine, info && info.hasContent]);
     if (sig !== WP.lastSig) {
       WP.lastSig = sig;
@@ -2606,7 +1631,7 @@
     $('#player').classList.toggle('chat-open', !!open);
     if (!open && WP.playerPicker) WP.playerPicker.close();
     if (open && WP.quickPicker) WP.quickPicker.close();
-    scheduleVideoLayout();
+    player.layout();
     if (open) {
       WP.unread = 0; updateParty();
       const dot = $('#wp-chat-dot'); if (dot) dot.hidden = true;
@@ -2634,8 +1659,7 @@
     WP.pchat = box;
     box.addEventListener('transitionend', (e) => {
       if (e.target !== box) return;
-      scheduleVideoLayout();
-      if (ASS.inst && typeof ASS.inst.resize === 'function') { try { ASS.inst.resize(); } catch { /* */ } }
+      player.layout();
     });
     $('#wp-pcollapse').onclick = () => {
       WP.collapsed = true;
@@ -2664,7 +1688,7 @@
     const rbtn = document.createElement('button');
     rbtn.className = 'icon-btn'; rbtn.id = 'wp-rbtn'; rbtn.type = 'button'; rbtn.setAttribute('aria-label', 'Watch Party emotes'); rbtn.hidden = true;
     rbtn.innerHTML = ICON_REACT;
-    rbtn.onclick = (e) => { e.stopPropagation(); hideAudioMenu(); hideSubsMenu(); if (WP.quickPicker) WP.quickPicker.toggle(); wake(); };
+    rbtn.onclick = (e) => { e.stopPropagation(); player.hideMenus(); if (WP.quickPicker) WP.quickPicker.toggle(); wake(); };
     const btn = document.createElement('button');
     btn.className = 'audio-btn wp-pbtn'; btn.id = 'wp-pbtn'; btn.type = 'button'; btn.setAttribute('aria-label', 'Watch Party chat'); btn.hidden = true;
     btn.innerHTML = `${ICON_CHAT}<span>Chat</span><i id="wp-chat-dot" hidden></i>`;
@@ -2688,7 +1712,7 @@
     if (WP.playerPicker) WP.playerPicker.close();
     if (WP.quickPicker) WP.quickPicker.close();
     const rb = $('#wp-rbtn'); if (rb) rb.hidden = true;
-    scheduleVideoLayout();
+    player.layout();
   }
   function showPlayerChat() {
     if (!WP.info || !WP.info.mine) { hidePlayerChat(); return; }

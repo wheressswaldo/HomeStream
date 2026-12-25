@@ -568,7 +568,7 @@
       S.gotMeta = true; S.ready = true;
       const want = expected() - S.offset;
       if (want > 1 && (!S.hls || Math.abs((video.currentTime || 0) - want) > 2)) { try { video.currentTime = want; } catch (e) { /* */ } }
-      // Match app.js: settle default audio (Safari otherwise picks device OS language on direct MP4s) and subtitles.
+      // Match player-core.js: settle default audio (Safari otherwise picks device OS language on direct MP4s) and subtitles.
       if (AUD.inband) {
         AUD.settleUntil = Date.now() + 1500;
         applyAudioPick();
@@ -682,7 +682,7 @@
   }
 
   // ------------------------------------------------------------ subtitles
-  // The same as the main player (public/app.js): the logic is public/subs-core.js and the looks are subs.css, shared by
+  // The same as the main player (public/player-core.js): the logic is public/subs-core.js and the looks are subs.css, shared by
   // both pages. Each viewer sets their own subtitles here (they are not part of what the host's state sends); two
   // languages at once (English on top), the same default (English, else Chinese), a pick remembered per show/movie.
   // Real users share the main app's memory (hs.subsChoice), since this page is on the same address as the app.

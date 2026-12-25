@@ -1,5 +1,5 @@
 'use strict';
-// Subtitle logic shared by the main player (public/app.js) and the Watch Party room (public/party/room.js), so the two
+// Subtitle logic shared by the main player (public/player-core.js) and the Watch Party room (public/party/room.js), so the two
 // can't drift apart (Kong, Dec 15 2026: "make sure it's shared with the regular playback, the multi subtitles and the
 // formatting"). Pure functions: the pages keep their own state. The look of the lines is in subs.css, also shared.
 //   - languages and scripts of tracks (scriptOfLang, scriptOfCues, trackLangOf, subLangs, langOrder, subInfo)
@@ -391,7 +391,7 @@
     if (entry && entry.dual) video.classList.add('subs-dual');
   }
 
-  // Shared device media capability detection and subtitle choice helpers (used by both public/app.js and public/party/room.js).
+  // Shared device media capability detection and subtitle choice helpers (used by both public/player-core.js and public/party/room.js).
   const ua = typeof navigator !== 'undefined' ? (navigator.userAgent || '') : '';
   const APPLE_MEDIA = /iPhone|iPad|iPod/.test(ua)
     || (/Macintosh/.test(ua) && ((typeof navigator !== 'undefined' && navigator.maxTouchPoints > 1) || (/Safari\//.test(ua) && !/Chrome\/|Chromium|Edg\/|Firefox\//.test(ua))));

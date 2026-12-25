@@ -596,9 +596,10 @@ function playResume(it) {
 
 // ------------------------------------------------------------------ Watch Party
 // "Active Watch Party" above Continue Watching (Kong, Dec 15 2026). OK on it joins: the TV then plays whatever the host
-// plays, in sync, with no chat (a TV just gets the stream). Back from the picture leaves. Server: lib/party.js.
+// plays, in sync, with no chat (a TV just gets the stream). The remote's play, pause and seek work for the whole party.
+// Back from the picture leaves. Server: lib/party.js.
 // Added to this file only: the installed TV app loads it from the PC, so no reinstall is needed.
-const PT = { info: null, shown: undefined, token: '', following: false, joining: false, timer: null, es: null, esOpen: false, lastEsTry: 0, sync: null, lastSeek: 0, loading: false, lastTry: 0 };
+const PT = { me: '', hold: 0, info: null, shown: undefined, token: '', following: false, joining: false, timer: null, es: null, esOpen: false, lastEsTry: 0, sync: null, lastSeek: 0, loading: false, lastTry: 0 };
 function loadParty() {
   return api('/api/party/info').then((r) => {
     PT.info = r.party || null;
@@ -633,7 +634,7 @@ function partyEnter() {
     .then((r) => r.json().catch(() => ({})).then((b) => { if (!r.ok) throw new Error(b.error || 'Could not join'); return b; }))
     .then((b) => {
       PT.joining = false;
-      PT.token = b.token; PT.following = true; PT.sync = null; PT.lastSeek = 0; PT.chatSeq = null;
+      PT.token = b.token; PT.following = true; PT.sync = null; PT.hold = 0; PT.lastSeek = 0; PT.chatSeq = null;
       loadTvEmotes();
       toast('Joined the watch party. The TV plays what the host plays.', 5000);
       rerenderKeep();
@@ -667,6 +668,14 @@ function partyOpenEvents() {
       if (PT.es !== es || !PT.following) return;
       try { spawnTvReaction(JSON.parse(ev.data)); } catch (e) { /* */ }
     });
+    es.addEventListener('act', (ev) => {
+      if (PT.es !== es || !PT.following || !P.open) return;
+      try {
+        const d = JSON.parse(ev.data);
+        if (d.by === PT.me || d.fileId !== P.fileId) return;
+        toast(`${d.name} ${d.action === 'seek' ? `skipped to ${fmtClock(d.pos)}` : d.action === 'play' ? 'resumed' : 'paused'}`, 1500);
+      } catch (e) { /* */ }
+    });
     es.addEventListener('ended', (ev) => {
       if (PT.es !== es || !PT.following) return;
       let msg = '';
@@ -696,8 +705,21 @@ const partyWant = () => {
   const y = PT.sync; if (!y || !y.st) return 0;
   return y.base + (y.playing ? Math.max(0, (Date.now() - y.at) / 1000) : 0);
 };
+/** This TV played, paused or jumped: the host's player does the same. Until it has, the TV keeps to its own (PT.hold). */
+function partyAct(action, pos) {
+  if (!PT.following || !PT.sync || !PT.sync.st || PT.sync.st.fileId !== P.fileId) return;
+  const now = Date.now(), token = PT.token;
+  PT.sync = { st: PT.sync.st, playing: action === 'seek' ? PT.sync.playing : action === 'play', at: now, base: action === 'seek' ? pos : currentPos() };
+  PT.hold = now + 4000; PT.lastSeek = now;
+  setTimeout(() => { if (PT.hold && Date.now() >= PT.hold) partyTick(); }, 4100); // the host never followed: back to where they are
+  const failed = (msg) => { if (PT.token === token) { PT.hold = 0; PT.lastSeek = 0; toast(msg, 3000); partyTick(); } };
+  fetch(`${SERVER}/api/party/control?pt=${encodeURIComponent(token)}`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ action, pos, fileId: P.fileId }) })
+    .then((r) => { if (!r.ok) return r.json().catch(() => ({})).then((b) => failed(b.error || 'Could not reach the host')); })
+    .catch(() => failed('Could not reach the PC'));
+}
 function partyApplySync(b, halfRttMs) {
   if (!PT.following || !b) return;
+  if (b.you) PT.me = b.you.id;
   const prev = PT.sync && PT.sync.st;
   const st = b.state;
   const playing = !!(st && st.playing && !b.hostAway);
@@ -708,7 +730,9 @@ function partyApplySync(b, halfRttMs) {
   }
   const at = Date.now() - (halfRttMs || 0);
   const base = st ? st.pos + (playing ? Math.max(0, b.now - st.at) / 1000 : 0) : 0;
-  PT.sync = { st, playing, at, base };
+  const own = Date.now() < PT.hold && prev && st && prev.fileId === st.fileId
+    && (playing !== PT.sync.playing || Math.abs(base + (playing ? (Date.now() - at) / 1000 : 0) - partyWant()) > 2);
+  if (!own) { PT.hold = 0; PT.sync = { st, playing, at, base }; } // else the host's player hasn't done what this TV just did
   const wasSeq = PT.chatSeq;
   if (b.chatSeq != null) PT.chatSeq = Math.max(PT.chatSeq || 0, b.chatSeq);
   if (b.chat && b.chat.length) {
@@ -725,7 +749,7 @@ function partyApplySync(b, halfRttMs) {
   partyCheckDrift();
 }
 function partyCheckDrift() {
-  if (!PT.following || !PT.sync || !P.ready || P.failed) return;
+  if (!PT.following || !PT.sync || !P.ready || P.failed || seekState.target != null) return;
   const playing = PT.sync.playing;
   const want = partyWant();
   if (playing && ENGINE.paused()) { ENGINE.play(); renderControls(); }
@@ -738,7 +762,7 @@ function partyCheckDrift() {
     PT.lastSeek = Date.now();
     // Compensate for AVPlay seek (~0.45s) or MPEG-TS stream startup (~1.8s) so TV lands right on the host.
     const lead = playing ? (isFile ? 0.45 : 1.8) : 0;
-    nudgeSeekTo(Math.max(0, want + lead));
+    nudgeSeekTo(Math.max(0, want + lead), true);
   }
 }
 function partyTick() {
@@ -1079,7 +1103,7 @@ function screenSaver(on) {
 // pause / seek
 function togglePause() {
   if (!P.ready) return;
-  if (ENGINE.paused()) { ENGINE.play(); showOsd(false, 2500); } else { ENGINE.pause(); saveProgress(false); showOsd(true); }
+  if (ENGINE.paused()) { ENGINE.play(); partyAct('play'); showOsd(false, 2500); } else { ENGINE.pause(); partyAct('pause'); saveProgress(false); showOsd(true); }
   renderControls();
 }
 const seekState = { target: null, presses: 0, timer: null, seq: 0, shown: 0 };
@@ -1096,7 +1120,7 @@ function nudgeSeek(dir) {
   const pressed = Date.now();
   const commitIn = (ms) => { clearTimeout(seekState.timer); seekState.timer = setTimeout(commitSeek, Math.max(0, ms)); };
   const preview = $('#seek-preview');
-  if (!preview || PT.following || !(P.duration > 0)) { commitIn(900); return; }
+  if (!preview || !(P.duration > 0)) { commitIn(900); return; }
   preview.style.left = clamp(100 * seekState.target / P.duration, 10, 90) + '%';
   const previewUrl = (t) => SERVER + '/api/preview/' + encodeURIComponent(P.file.id) + '?at=' + Math.floor(t / 5) * 5;
   const target = seekState.target;
@@ -1124,14 +1148,16 @@ function nudgeSeek(dir) {
   img.src = previewUrl(target);
 }
 function seekBy(sec) { nudgeSeekTo(clamp(currentPos() + sec, 0, Math.max(0, P.duration - 3))); }
-function nudgeSeekTo(t) { seekState.target = t; seekState.presses = 0; commitSeek(); }
-function commitSeek() {
+/** following: the TV only catches up with the party's host, nobody asked for a jump. */
+function nudgeSeekTo(t, following) { seekState.target = t; seekState.presses = 0; commitSeek(following); }
+function commitSeek(following) {
   clearTimeout(seekState.timer);
   const preview = $('#seek-preview');
   if (preview) preview.style.display = 'none';
   seekState.shown = seekState.seq; // pictures still on their way are not wanted any more
   const t = seekState.target; seekState.target = null; seekState.presses = 0;
   if (t == null || !P.ready) return;
+  if (following !== true) partyAct('seek', t);
   if (P.plan.kind === 'file') {
     setSpinner(true);
     ENGINE.seek(t, () => setSpinner(false));
@@ -1156,6 +1182,9 @@ function renderControls() {
   const btn = (act, icon, label, on) => `<div class="cbtn fx${on ? ' on' : ''}" data-act="${act}">${icon}<span>${label}</span></div>`;
   const keep = focused && osd.contains(focused) ? focused.getAttribute('data-act') : null;
   $('.controls', osd).innerHTML = (PT.following ? [
+    btn('pause', paused ? ICON.play : ICON.pause, paused ? 'Play' : 'Pause'),
+    btn('back10', ICON.back10, 'Back 10s'),
+    btn('fwd10', ICON.fwd10, 'Forward 10s'),
     P.subs && P.subs.length ? btn('subs', ICON.subs, subsOn ? `Subtitles: ${esc(shortLang(P.subs[P.subIdx]))}` : 'Subtitles: Off', subsOn) : '',
     hasAudio ? btn('audio', ICON.audio, `Audio: ${esc(audioName(P.audioIdx))}`) : '',
     btn('leave-party', ICON.close, 'Leave watch party'),
@@ -1960,29 +1989,29 @@ function playerKey(k) {
     return true;
   }
   const osdOn = $('#osd').classList.contains('on');
-  const partyHostOnly = () => { toast('Watch Party: host controls playback', 2000); return true; };
+  const partyHostOnly = () => { toast('Watch Party: the host picks what plays', 2000); return true; };
   switch (k) {
     case K.BACK:
       if (seekState.target != null) { clearTimeout(seekState.timer); seekState.target = null; seekState.presses = 0; updateBar(); return true; }
       if (!osdOn && P.skipActive) { P.skipDismissed = P.skipDismissed || {}; P.skipDismissed[P.skipActive.id] = true; hideSkipBtn(); return true; }
       closePlayer(); return true;
     case K.STOP: closePlayer(); return true;
-    case K.PLAYPAUSE: return PT.following ? partyHostOnly() : (togglePause(), true);
-    case K.PLAY: return PT.following ? partyHostOnly() : (ENGINE.paused() && togglePause(), true);
-    case K.PAUSE: return PT.following ? partyHostOnly() : (!ENGINE.paused() && togglePause(), true);
-    case K.FF: return PT.following ? partyHostOnly() : (seekBy(30), true);
-    case K.RW: return PT.following ? partyHostOnly() : (seekBy(-30), true);
+    case K.PLAYPAUSE: togglePause(); return true;
+    case K.PLAY: if (ENGINE.paused()) togglePause(); return true;
+    case K.PAUSE: if (!ENGINE.paused()) togglePause(); return true;
+    case K.FF: seekBy(30); return true;
+    case K.RW: seekBy(-30); return true;
     case K.NEXT: return PT.following ? partyHostOnly() : (playNext(), true);
-    case K.PREV: return PT.following ? partyHostOnly() : (nudgeSeekTo(0), true);
+    case K.PREV: nudgeSeekTo(0); return true;
     case K.RED: case K.CAPTION: cycleSubs(); return true;
     case K.INFO: showOsd(false, 6000); return true;
     case K.LEFT: case K.RIGHT:
       // Left/Right seek, unless the on-screen buttons are showing (then they move between buttons; Up seeks there)
-      if (!osdOn || (focused && focused.classList.contains('bar-focus'))) { return PT.following ? partyHostOnly() : (nudgeSeek(k === K.LEFT ? -1 : 1), true); }
+      if (!osdOn || (focused && focused.classList.contains('bar-focus'))) { nudgeSeek(k === K.LEFT ? -1 : 1); return true; }
       moveFocus(k === K.LEFT ? 'left' : 'right'); showOsd(false); return true;
     case K.UP:
       if (!osdOn) { showOsd(false); return true; }
-      if (!PT.following) setFocus($('#osd .bar-focus'));
+      setFocus($('#osd .bar-focus'));
       showOsd(false); return true;
     case K.DOWN:
       if (!osdOn) { showOsd(false); return true; }
@@ -1990,8 +2019,8 @@ function playerKey(k) {
       hideOsdNow(); return true;
     case K.ENTER:
       if (!osdOn && P.skipActive) { triggerSkipBtn(); return true; }
-      if (!osdOn) { return PT.following ? (showOsd(false), true) : (togglePause(), true); }
-      if (focused && focused.classList.contains('bar-focus')) { return PT.following ? partyHostOnly() : (togglePause(), true); }
+      if (!osdOn) { togglePause(); return true; }
+      if (focused && focused.classList.contains('bar-focus')) { togglePause(); return true; }
       if (focused && focused._enter) focused._enter();
       showOsd(false);
       return true;

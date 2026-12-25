@@ -16,6 +16,7 @@
     data: null, entered: false, ended: false, clockOff: 0, clockRtt: Infinity, clockTimer: null, syncTimer: null,
     es: null, esOpen: false, esRetry: null, esBackoff: 0, failures: 0,
     fileSeq: 0, loading: false, retryAt: 0, lastSeekAt: 0, reloadUntil: 0, // following the host, see reconcile
+    mine: null, // what this user just did, until the host's player has done it too, see wanted
   };
 
   // ------------------------------------------------------------ talking to the PC
@@ -42,8 +43,12 @@
     request: requestPlan,
     discard() {}, log() {}, // the server ends a viewer's old stream itself, and its log is not for guests
     canControl: () => !!(S.data && HSPartyChat.may(S.data.you.kind).control),
-    control: {},
-    speedLocked: () => false, // following the host changes the speed a little (reconcile)
+    control: {
+      play: () => { doMine('play'); play(); },
+      pause: () => { doMine('pause'); video.pause(); },
+      seek: (t) => { doMine('seek', t); S.lastSeekAt = Date.now(); S.reloadUntil = player.seekTo(t) ? 0 : Date.now() + 5000; },
+    },
+    speedLocked: () => true, syncsSpeed: true, // following the host changes the speed a little (reconcile)
     settings: () => chat.settings(),
     back: leave, skip() {}, closed() {},
     pickerOpen: () => chat.pickerOpen(), closePicker: () => chat.closePicker(), closeSide: () => chat.closeSide(),
@@ -55,6 +60,7 @@
     root: $('#player'), player, store, toast,
     call: postJson,
     refresh: () => { if (!S.esOpen) schedulePoll(0); },
+    refused: (e) => { S.mine = null; if (e.ended) return endScreen(e.message); toast(e.message); reconcile(); },
     gone: (e) => { if (e.ended) endScreen(e.message); return !!e.ended || e.status === 401 || e.status === 410; },
   });
   $('#react-layer').insertAdjacentHTML('afterend', '<div class="party-note" id="note" role="status" hidden></div><button class="tap" id="tap" type="button" hidden>Tap to start the picture</button>');
@@ -134,6 +140,7 @@
     $('#gate').hidden = true; $('#player').hidden = false;
     chat.show();
     apply(S.data);
+    player.renderBar(); // now it is known what this viewer may do
     calibrateClock();
     clearInterval(S.clockTimer); S.clockTimer = setInterval(calibrateClock, 60e3);
     openEvents();
@@ -207,6 +214,10 @@
       if (S.es !== es || S.ended) return;
       try { chat.react(JSON.parse(ev.data)); } catch (e) { /* bad frame */ }
     });
+    es.addEventListener('act', (ev) => {
+      if (S.es !== es || S.ended) return;
+      try { chat.acted(JSON.parse(ev.data)); } catch (e) { /* bad frame */ }
+    });
     es.addEventListener('ended', (ev) => {
       if (S.es !== es || S.ended) return;
       let msg = 'The watch party has ended.';
@@ -274,11 +285,23 @@
 
   // ------------------------------------------------------------ following the host
   const serverNow = () => Date.now() + S.clockOff;
-  function expected() {
-    const d = S.data; const st = d && d.state;
-    if (!st) return 0;
-    return st.pos + (st.playing && !d.hostAway ? Math.max(0, (serverNow() - st.at) / 1000) : 0);
+  const posOf = (st) => st.pos + (st.playing && !S.data.hostAway ? Math.max(0, (serverNow() - st.at) / 1000) : 0);
+  /** What to follow: the host, or for a moment what this user just did, so it isn't undone before the host's player got it. */
+  function wanted() {
+    const st = S.data && S.data.state, m = S.mine;
+    if (!st || !m) return st;
+    const caughtUp = st.at > m.at && st.playing === m.playing && Math.abs(posOf(st) - posOf(m)) < 1.5;
+    if (st.fileId === m.fileId && Date.now() < m.until && !caughtUp) return m;
+    S.mine = null;
+    return st;
   }
+  function doMine(action, pos) {
+    const st = wanted();
+    if (!st || st.fileId !== P.fileId) return;
+    S.mine = { ...st, playing: action === 'seek' ? st.playing : action === 'play', pos: action === 'seek' ? pos : player.currentPosition(), at: serverNow(), until: Date.now() + 3000 };
+    chat.act(action, pos);
+  }
+  function expected() { const st = wanted(); return st ? posOf(st) : 0; }
 
   /** How to play what the host plays. The server only ever answers for the party's current file, whichever was asked for. */
   async function requestPlan(_fileId, query) {
@@ -316,7 +339,7 @@
 
   function reconcile() {
     if (!S.entered || S.ended || !S.data || S.loading) return;
-    const st = S.data.state;
+    const st = wanted();
     if (!st) return;
     if (st.fileId !== P.fileId || (S.retryAt && Date.now() > S.retryAt)) {
       S.retryAt = 0; S.reloadUntil = 0;

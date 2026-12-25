@@ -182,7 +182,7 @@ test('< and > change the speed within 0.25x to 2x, and new streams keep it', () 
 
 test('hosting a Watch Party holds the speed at 1x, for the keys and the browser menu', () => {
   const { video, page, press, did } = player();
-  const locked = 'toast Speed stays at 1× while you host a Watch Party';
+  const locked = 'toast Speed stays at 1× in a Watch Party';
   page.hosting = true;
   press('>'); assert.equal(video.playbackRate, 1); assert.deepEqual(did(), [locked]);
   video.playbackRate = 1.5;
@@ -277,11 +277,33 @@ test('a mouse click on the picture plays and pauses; a tap does not', () => {
   click('mouse'); assert.equal(video.paused, true);
 });
 
-test('only the host may control the video and remove people', () => {
+test('the host and users may control the video, and only the host may remove people', () => {
   require('../public/party-chat.js');
   const { may } = global.window.HSPartyChat;
   assert.deepEqual(may('host'), { control: true, remove: true });
-  for (const kind of ['member', 'guest', undefined]) assert.deepEqual(may(kind), { control: false, remove: false }, kind);
+  assert.deepEqual(may('member'), { control: true, remove: false });
+  for (const kind of ['guest', undefined]) assert.deepEqual(may(kind), { control: false, remove: false }, kind);
+});
+
+test('what a user did is followed until the host has done it too, or did not in time', () => {
+  const S = { clockOff: 0, mine: null, data: { hostAway: false, state: { fileId: 'f', playing: true, pos: 100, at: Date.now() } } };
+  const did = [];
+  const { doMine, wanted, expected } = run('party/room.js', [['const serverNow = ', '/** How to play what the host plays.']], {
+    S, P: { fileId: 'f' }, player: { currentPosition: () => 100 }, chat: { act: (...a) => did.push(a) },
+  }, '{ doMine, wanted, expected }');
+  const host = (more) => { S.data.state = { fileId: 'f', playing: true, pos: 100, at: S.mine.at + 1, ...more }; };
+
+  doMine('pause'); assert.equal(wanted().playing, false);
+  host({}); assert.equal(wanted().playing, false); // the host's report from before the pause reached them
+  host({ playing: false }); assert.equal(wanted(), S.data.state); assert.equal(S.mine, null);
+
+  doMine('seek', 500); assert.equal(expected(), 500);
+  host({ playing: false }); assert.equal(expected(), 500);
+  host({ playing: false, pos: 500 }); expected(); assert.equal(S.mine, null);
+
+  doMine('play'); S.mine.until = 0; assert.equal(wanted().playing, false); // never happened: back to the host
+  doMine('seek', 5); S.data.state = { ...S.data.state, fileId: 'g' }; assert.equal(wanted().fileId, 'g');
+  assert.deepEqual(did.map((a) => a[0]), ['pause', 'seek', 'play', 'seek']);
 });
 
 test('the server hands guests every file the Watch Party room loads', () => {

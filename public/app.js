@@ -660,9 +660,9 @@
     },
     canControl: () => true,
     control: {
-      play: () => { video.play().catch(() => {}); },
-      pause: () => video.pause(),
-      seek: (t) => { if (player.seekTo(t)) partyReport(true); },
+      play: () => { if (hosting()) chat.act('play'); video.play().catch(() => {}); },
+      pause: () => { if (hosting()) chat.act('pause'); video.pause(); },
+      seek: (t) => { if (hosting()) chat.act('seek', t); if (player.seekTo(t)) partyReport(true); },
     },
     speedLocked: hosting,
     settings: () => (hosting() ? chat.settings() : []),
@@ -1186,6 +1186,13 @@
     chat.update(d);
     updateParty();
   }
+  /** A user in the party played, paused or jumped: this player does it, and everyone follows it as always. */
+  function userActed(d) {
+    if (!P.plan || !chat.acted(d)) return;
+    if (d.action === 'play') video.play().catch(() => {});
+    if (d.action === 'pause') video.pause();
+    if (d.action === 'seek' && player.seekTo(d.pos)) partyReport(true);
+  }
   function startHostPoll() {
     if (!WP.token) return;
     clearTimeout(WP.esRetry); WP.esRetry = null;
@@ -1202,6 +1209,10 @@
       es.addEventListener('react', (ev) => {
         if (WP.es !== es) return;
         try { chat.react(JSON.parse(ev.data)); } catch { /* */ }
+      });
+      es.addEventListener('act', (ev) => {
+        if (WP.es !== es) return;
+        try { userActed(JSON.parse(ev.data)); } catch { /* */ }
       });
       es.addEventListener('ended', () => {
         if (WP.es !== es) return;
@@ -1350,7 +1361,7 @@
     for (const p of d.people) {
       const row = document.createElement('div'); row.className = 'wp-person';
       const n = document.createElement('span'); n.textContent = `${p.name}${p.kind === 'host' ? ' (you, host)' : ''}`; row.appendChild(n);
-      const t = document.createElement('small'); t.textContent = p.kind === 'guest' ? 'invite link' : p.kind === 'member' ? 'Home Stream' : ''; row.appendChild(t);
+      const t = document.createElement('small'); t.textContent = { member: 'User', guest: 'Guest' }[p.kind] || ''; row.appendChild(t);
       if (p.kind !== 'host') {
         const k = document.createElement('button'); k.className = 'linkish'; k.textContent = 'Remove';
         k.onclick = () => chat.remove(p.id);

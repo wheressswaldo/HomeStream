@@ -18,7 +18,7 @@
 //     back(), skip(),         the back button, and the S key
 //     pickerOpen(), closePicker(), closeSide(), closed(event)   see the key handler
 //     needsTap(),             optional: the browser only starts the video in a tap, and the play button is not this viewer's
-//     hlsUrl, plainSubs       optional: where hls.js is, and no styled subtitles, for pages that can't load /vendor
+//     hlsUrl, jassubUrl       optional: where hls.js and the styled subtitle renderer are, for pages that can't load /vendor
 //   });
 window.HSPlayer = { create(page) {
   const { root, store, toast } = page;
@@ -464,7 +464,7 @@ window.HSPlayer = { create(page) {
   const ASS = { inst: null, url: null, offset: 0, gen: 0, broken: false, bad: new Set(), chipTimer: null };
 
   if (/[?&]styled=1(&|$)/.test(location.search)) { store.set('hs.plainSubs', null); store.set('hs.subsChip', null); }
-  const plainOnly = () => page.plainSubs || (ANDROID && store.get('hs.plainSubs') === '1');
+  const plainOnly = () => ANDROID && store.get('hs.plainSubs') === '1';
   function hideSubsChip() { clearTimeout(ASS.chipTimer); $('#subs-chip').hidden = true; }
   function offerPlainSubs() {
     const shown = Number(store.get('hs.subsChip') || 0);
@@ -585,7 +585,7 @@ window.HSPlayer = { create(page) {
     stopAss();
     const gen = ASS.gen;
     let JASSUB;
-    try { ({ default: JASSUB } = await import('/vendor/jassub/jassub.js')); } catch (e) {
+    try { ({ default: JASSUB } = await import(page.jassubUrl || '/vendor/jassub/jassub.js')); } catch (e) {
       ASS.broken = true; clog('styled-subs-unavailable', { err: String((e && e.message) || e).slice(0, 160) }); return;
     }
     const fonts = await fetch(s.fonts).then((r) => (r.ok ? r.json() : [])).catch(() => []);
@@ -593,7 +593,8 @@ window.HSPlayer = { create(page) {
     s.fontList = fonts;
     if (!fonts.length) { clog('styled-subs-plain', { reason: 'no fonts', script: (P.scripts && P.scripts.get(showing)) || undefined }); return; }
     try {
-      const inst = new JASSUB({ video, subUrl: s.ass, fonts: fonts.map((x) => x.url), timeOffset: off, noColorCheck: ANDROID });
+      // Fonts: only the file's own and this device's. The renderer could also ask Google for missing ones.
+      const inst = new JASSUB({ video, subUrl: s.ass, fonts: fonts.map((x) => x.url), timeOffset: off, noColorCheck: ANDROID, queryFonts: 'local' });
       ASS.inst = inst; ASS.url = s.ass; ASS.offset = off;
       await inst.ready;
       if (gen !== ASS.gen) return;

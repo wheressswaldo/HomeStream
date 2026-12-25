@@ -292,6 +292,19 @@ test('the server hands guests every file the Watch Party room loads', () => {
   for (const file of files) assert.ok(list.includes(`'${file}'`), file);
 });
 
+test('the server hands guests the styled subtitle renderer and nothing else from vendor', () => {
+  const pub = path.join(__dirname, '..', 'public'), vendor = path.join(pub, 'vendor');
+  const serve = run('../server.js', [['function serveParty(', '/** For outside visitors: video']], {
+    path, fs, PUBLIC: pub, assetVer: () => '1', PARTY_TOKEN: /^[A-Za-z0-9_-]{43}$/,
+    serveFile: (_req, _res, file) => file, send: (_res, code) => code, stampedHtml() {},
+  }, 'serveParty');
+  const files = fs.readdirSync(path.join(vendor, 'jassub'), { recursive: true, withFileTypes: true }).filter((e) => e.isFile())
+    .map((e) => path.relative(vendor, path.join(e.parentPath || e.path, e.name)).replace(/\\/g, '/')).filter((n) => !n.includes('LICENSE'));
+  assert.equal(files.length, 7);
+  for (const file of files) assert.equal(serve({}, {}, file), path.join(vendor, file));
+  for (const name of ['jassub', 'jassub/LICENSE.txt', 'jassub/wasm', 'jassub/../hls.js-LICENSE', 'jassub/worker/../../../app.js', 'vendor/hls.min.js', 'app.js', 'style.css']) assert.equal(serve({}, {}, name), 404, name);
+});
+
 test('a plan that arrives after the host moved on is dropped and asked for again', async () => {
   const S = { fileSeq: 1, loading: false, retryAt: 0 };
   let answer;

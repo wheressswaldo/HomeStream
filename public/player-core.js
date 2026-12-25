@@ -14,6 +14,7 @@
 //     control,                { play(), pause(), seek(seconds) }: what those do. Every button, key and click ends up here,
 //                             so a page can act on the video itself or ask someone else to.
 //     speedLocked(),          true: the speed stays at 1x
+//     syncsSpeed,             optional: the page itself changes the speed a little to keep up with someone else's player
 //     settings(),             the page's own on/off entries in the settings menu: [{ label, on, toggle() }]
 //     back(), skip(),         the back button, and the S key
 //     pickerOpen(), closePicker(), closeSide(), closed(event)   see the key handler
@@ -64,6 +65,8 @@ window.HSPlayer = { create(page) {
     <div class="audio-menu subs-menu" id="subs-menu" role="menu" aria-label="Subtitles" hidden></div>
     <div class="player-msg" id="player-msg" hidden></div>
     <div class="player-flash" id="player-flash" aria-hidden="true"></div>
+    <div class="player-who" id="player-who" aria-hidden="true"></div>
+    <span class="player-said" id="player-said" role="status"></span>
     <button type="button" class="subs-chip" id="subs-chip" hidden>Black screen? Tap for plain subtitles</button>
     <div class="react-layer" id="react-layer" aria-hidden="true"></div>
     <div class="player-bar" id="player-bar">
@@ -887,10 +890,24 @@ window.HSPlayer = { create(page) {
   function flashState(e) {
     const itself = P.starting && e.type === 'play';
     P.starting = false;
-    if (itself || !P.plan || video.ended) return;
-    const flash = $('#player-flash');
-    flash.innerHTML = ICON[e.type];
-    flash.animate([{ opacity: 1 }, { opacity: 1, offset: 0.4 }, { opacity: 0 }], 700);
+    if (itself || !P.plan || video.ended || Date.now() - announcedAt < 2000) return; // announced already, with a name
+    fade($('#player-flash'), ICON[e.type], 0.4, 700);
+  }
+  const fading = new Map(); // element -> its running animation
+  function fade(el, html, hold, ms) {
+    if (fading.has(el)) fading.get(el).cancel();
+    el.innerHTML = html;
+    if (html) fading.set(el, el.animate([{ opacity: 1 }, { opacity: 1, offset: hold }, { opacity: 0 }], ms));
+  }
+  /** Shows who played, paused or jumped ({ action, pos, name }), the icon and the name together. */
+  let announcedAt = 0;
+  function announce({ action, pos, name }) {
+    if (!P.plan) return;
+    announcedAt = Date.now();
+    const seeked = action === 'seek';
+    fade($('#player-flash'), seeked ? '' : ICON[action], 0.6, 1000);
+    fade($('#player-who'), esc(seeked ? `${name} · ${clock(pos)}` : name), 0.6, 1000);
+    $('#player-said').textContent = `${name} ${seeked ? `skipped to ${clock(pos)}` : action === 'play' ? 'resumed' : 'paused'}`;
   }
   video.addEventListener('play', flashState);
   video.addEventListener('pause', flashState);
@@ -924,7 +941,7 @@ window.HSPlayer = { create(page) {
   // The page's own, not the browser's (<video controls>): it looks the same everywhere, and a Watch Party guest can be
   // shown it without being able to play, pause or seek.
   const seek = $('#seek'), slider = $('input', seek), tip = $('#scrub-tip'), volume = $('.volume-slide input');
-  const lockedNote = () => toast('The host controls playback');
+  const lockedNote = () => toast('Guests can’t control playback');
   const clock = (s) => {
     const t = Math.max(0, Math.floor(s || 0)), h = Math.floor(t / 3600), two = (n) => String(n).padStart(2, '0');
     return `${h ? `${h}:${two(Math.floor(t / 60) % 60)}` : Math.floor(t / 60)}:${two(t % 60)}`;
@@ -935,7 +952,7 @@ window.HSPlayer = { create(page) {
   function renderBar() {
     const may = page.canControl();
     const play = $('#bar-play');
-    setButton(play, video.paused ? ICON.play : ICON.pause, may ? (video.paused ? 'Play' : 'Pause') : 'The host controls playback');
+    setButton(play, video.paused ? ICON.play : ICON.pause, may ? (video.paused ? 'Play' : 'Pause') : 'Guests can’t control playback');
     play.setAttribute('aria-disabled', String(!may));
     seek.classList.toggle('locked', !may);
     slider.disabled = !may;
@@ -1143,8 +1160,9 @@ window.HSPlayer = { create(page) {
   // A new stream starts at the default speed, so that follows along until the player closes. Watch Party guests expect
   // the host at 1x: hosting holds it there, also when a browser's own menu changes it.
   function setSpeed(rate) { video.defaultPlaybackRate = rate; video.playbackRate = rate; }
-  const speedLocked = () => toast('Speed stays at 1× while you host a Watch Party');
+  const speedLocked = () => toast('Speed stays at 1× in a Watch Party');
   video.addEventListener('ratechange', () => {
+    if (page.syncsSpeed) return;
     if (page.speedLocked() && video.playbackRate !== 1) { setSpeed(1); speedLocked(); } else video.defaultPlaybackRate = video.playbackRate;
   });
   function stepSpeed(dir) {
@@ -1195,5 +1213,5 @@ window.HSPlayer = { create(page) {
   }
 
   renderBar(); renderVolume(); renderFull();
-  return { video, P, prime: primeVideo, open, stop, seekTo, setSpeed, currentPosition, showMsg, wake, hideMenus, renderBar, layout };
+  return { video, P, prime: primeVideo, open, stop, seekTo, setSpeed, currentPosition, showMsg, wake, hideMenus, renderBar, layout, announce };
 } };

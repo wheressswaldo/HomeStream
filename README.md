@@ -123,7 +123,15 @@ Keep port `8420` private to your LAN. Devices on the home network can edit Shari
 
 ## Watch Party
 
-Click **Watch Party** to start a room, copy the invite link for friends, and play any movie or episode normally. Guests pick a display name and stay synced to the host over Server-Sent Events with automatic drift correction. Chat messages float across the screen and stay readable in the collapsible Stream Chat panel. Ending the party invalidates the invite link.
+Click **Watch Party** to start a room, copy the invite link for friends, and play any movie or episode normally. Everyone picks a display name and stays synced to the host over Server-Sent Events with automatic drift correction. Chat messages float across the screen and stay readable in the collapsible Stream Chat panel. Ending the party invalidates the invite link.
+
+Anyone on your home network or signed in joins as a user; everyone else with the link is a guest. User controls only work while the host is connected.
+
+| | Host | User | Guest |
+|---|---|---|---|
+| Chat, change own audio and subtitles | Yes | Yes | Yes |
+| Play, pause and seek | Yes | Yes | No |
+| Choose what plays, kick, share the link, end the party | Yes | No | No |
 
 ![Messages rise over Low Tide and fade while the conversation stays visible in Stream Chat](docs/media/watch-party-floating-chat.gif)
 

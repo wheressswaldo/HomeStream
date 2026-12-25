@@ -1,5 +1,5 @@
 'use strict';
-// The Watch Party chat beside the video: messages, who is here, floating emotes. The host's page (app.js) and the
+// The Watch Party chat beside the video: messages, who is here, floating emotes, and who played, paused or jumped. The host's page (app.js) and the
 // viewers' room (party/room.js) both use it; each keeps its own connection to the party and passes on what arrives.
 //
 //   const chat = HSPartyChat.create({
@@ -8,10 +8,11 @@
 //     call(path, data),    POST to the party API: a promise of the answer
 //     refresh(),           called after sending or removing: ask for the party's state if no live connection is open
 //     gone(error),         optional: did sending fail because this viewer is no longer in the party?
+//     refused(error),      optional: a play, pause or seek did not reach the host
 //   });
 window.HSPartyChat = (() => {
   /** What each kind of participant may do. The server decides (lib/party.js); this only shapes the page. */
-  const may = (kind) => ({ control: kind === 'host', remove: kind === 'host' });
+  const may = (kind) => ({ control: kind === 'host' || kind === 'member', remove: kind === 'host' });
 
   const svg = (size, body) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true">${body}</svg>`;
   const line = (d) => `<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="${d}"/>`;
@@ -32,7 +33,7 @@ window.HSPartyChat = (() => {
   };
   const nameTag = (name, text = name) => { const b = el('b', '', text); b.style.color = `hsl(${HSEmotes.hue(name)} 70% 72%)`; return b; };
 
-  function create({ root, player, store, toast, call, refresh, gone }) {
+  function create({ root, player, store, toast, call, refresh, gone, refused }) {
     const $ = (s) => root.querySelector(s);
     // since: the newest message seen. pending: sent, and not back from the server yet. sheet: a second chat, in the host's
     // Watch Party screen. Either can show without the other.
@@ -153,6 +154,32 @@ window.HSPartyChat = (() => {
       layer().append(pop);
     }
 
+    // ------------------------------------------------------------ play, pause and seek
+    let seekTimer = null, seekWaiting = null, sending = Promise.resolve();
+    /** This viewer played, paused or jumped: shows it here at once and tells the party. */
+    function act(action, pos) {
+      player.announce({ action, pos, name: C.you.name || 'You' });
+      const body = { action, pos, fileId: player.P.fileId };
+      flushSeek(action === 'seek'); // a newer jump replaces the waiting one
+      if (action !== 'seek') return sendAct(body);
+      seekWaiting = body; // a held key jumps many times a second: only where it ends up is sent
+      seekTimer = setTimeout(flushSeek, 200);
+    }
+    function flushSeek(drop) {
+      const body = seekWaiting;
+      clearTimeout(seekTimer); seekWaiting = null;
+      if (body && !drop) sendAct(body);
+    }
+    function sendAct(body) { // one after the other, so they arrive in order
+      sending = sending.then(() => call('/api/party/control', body)).catch((e) => { if (refused) refused(e); });
+    }
+    /** An `act` event from the server. False: it was this viewer's own, shown already. */
+    function acted(d) {
+      if (d.by === C.you.id || d.fileId !== player.P.fileId) return false;
+      player.announce(d);
+      return true;
+    }
+
     // ------------------------------------------------------------ who is here
     function renderPeople() {
       const box = $('#wp-pusers'), sig = JSON.stringify([C.people, C.you.kind]);
@@ -160,14 +187,14 @@ window.HSPartyChat = (() => {
       box._sig = sig;
       $('#wp-pcount').textContent = C.people.length;
       box.replaceChildren(el('div', 'wp-pu-head', `Users in Chat · ${C.people.length}`));
-      const isHost = (p) => p.kind === 'host';
-      for (const [label, list] of [['Host', C.people.filter(isHost)], ['Viewers', C.people.filter((p) => !isHost(p))]]) {
+      for (const [label, kind] of [['Host', 'host'], ['Users', 'member'], ['Guests', 'guest']]) {
+        const isHost = kind === 'host', list = C.people.filter((p) => p.kind === kind);
         if (list.length) box.append(el('div', 'wp-pu-sec', label));
         for (const p of list) {
           const row = el('div', 'wp-pu-row');
-          if (isHost(p)) row.append(el('em', '', 'HOST'));
-          row.append(nameTag(p.name), el('small', '', p.you ? 'you' : { guest: 'invite', member: 'Home Stream' }[p.kind] || ''));
-          if (may(C.you.kind).remove && !isHost(p)) {
+          if (isHost) row.append(el('em', '', 'HOST'));
+          row.append(nameTag(p.name), el('small', '', p.you ? 'you' : ''));
+          if (may(C.you.kind).remove && !isHost) {
             const kick = el('button', 'wp-pu-kick', 'Remove');
             kick.type = 'button';
             kick.onclick = () => remove(p.id);
@@ -304,7 +331,7 @@ window.HSPartyChat = (() => {
     }
     const settings = () => [{ label: 'Emote overlay', on: !floatOff(), toggle: toggleFloat }];
 
-    return { update, clear, react, remove, show, hide, closeSide, pickerOpen, closePicker, openSheet, closeSheet, settings, since: () => C.since };
+    return { update, clear, react, act, acted, remove, show, hide, closeSide, pickerOpen, closePicker, openSheet, closeSheet, settings, since: () => C.since };
   }
   return { may, create };
 })();

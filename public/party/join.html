@@ -42,6 +42,8 @@ button[disabled]{opacity:.6;cursor:default}
       .then(function (r) {
         if (!r.ok) throw new Error(r.b.error || 'Could not join.');
         try { localStorage.setItem('hs.party.name', n); } catch (e) {}
+        // Signed in or on the home network: a user of Home Stream, who gets a token for this tab. A guest gets a cookie.
+        try { sessionStorage.setItem('hs.party.tok', r.b.token || ''); } catch (e) {}
         location.replace('/party'); // remove the invite token from the address bar
       })
       .catch(function (e) { err.textContent = e.message || 'Could not join.'; err.hidden = false; go.disabled = false; });

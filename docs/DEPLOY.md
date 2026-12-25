@@ -214,8 +214,9 @@ Follow the restart checks in [AGENTS.md](../AGENTS.md#critical-rules) (rule 2). 
 
 ### Watch Party Workflow
 - **Host:** Click **Watch Party** (top-right) → **Start a Watch Party** → copy the invite link (or let signed-in users click **Join** on the `Active Watch Party` banner) → play any movie or episode normally.
-- **Viewers:** Open the invite URL (`/party/<token>`) or `/party`, pick a name, tap **Enter**. Playback syncs to sub-second accuracy over Server-Sent Events (`/api/party/events`) with automatic drift correction, individual audio/dual-subtitle selection, docked Twitch/Kick-style Stream Chat, 7TV animated emotes, and toggleable floating reactions. Viewers get the host's player with the playback controls locked.
-- **Samsung TVs:** Open the TV app and select the `Active Watch Party` row to join in sync with floating chat/emote overlays.
+- **Viewers:** Open the invite URL (`/party/<token>`) or `/party`, pick a name, tap **Enter**. Playback syncs to sub-second accuracy over Server-Sent Events (`/api/party/events`) with automatic drift correction, individual audio/dual-subtitle selection, docked Twitch/Kick-style Stream Chat, 7TV animated emotes, and toggleable floating reactions. Viewers get the host's player.
+- **Roles:** The server assigns them. Anyone on the home network or signed in is a **user**, also through the invite link, and can play, pause and seek for everyone (`POST /api/party/control`, carried out by the host's player). Anyone else with the link is a **guest**, whose playback controls are locked. Only the host picks what plays, removes people, shares the link and ends the party. The home network needs no sign-in, so everyone on your Wi-Fi counts as a user.
+- **Samsung TVs:** Open the TV app and select the `Active Watch Party` row to join in sync with floating chat/emote overlays. A TV joins as a user: play, pause and seek on the remote work for the whole party.
 
 ### Deploying the Samsung Tizen TV App
 1. On the Samsung TV: open **Apps** → press `1 2 3 4 5` on the remote → enable **Developer Mode** → set Host PC IP to your server's LAN IP → reboot the TV.

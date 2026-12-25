@@ -33,6 +33,12 @@
   display: grid; place-items: center; background: rgba(0,0,0,.5); color: #fff; opacity: 0; pointer-events: none;
 }
 .player-flash svg { width: 48px; height: 48px; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
+/* Who played, paused or jumped in a Watch Party, under that icon. */
+.player-who {
+  position: absolute; left: 50%; top: calc(50% + 44px); transform: translateX(-50%); z-index: 2; max-width: 86%; padding: 6px 16px; border-radius: 999px;
+  background: rgba(0,0,0,.6); color: #fff; font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; pointer-events: none;
+}
+.player-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* Android only, the first few times styled subtitles start: a way out if they hide the picture on that device. */
 .subs-chip {
   position: absolute; left: 50%; top: calc(var(--safe-top) + 72px); transform: translateX(-50%); z-index: 2;

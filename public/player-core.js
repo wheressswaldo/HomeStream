@@ -429,6 +429,8 @@ window.HSPlayer = { create(page) {
     onVideoError();
   });
   video.addEventListener('waiting', () => { if (!video.paused) showMsg('', true); if (P.plan) clog('waiting'); });
+  // Paused while it loaded: 'playing' never comes, so the spinner goes once the picture is ready. Messages without one stay.
+  video.addEventListener('canplay', () => { if ($('#player-msg .spinner')) showMsg(null); });
   video.addEventListener('stalled', () => { if (P.plan) clog('stalled'); });
   video.addEventListener('loadedmetadata', () => { P.gotMeta = true; if (P.plan) clog('loadedmetadata', { dur: Math.round(video.duration || 0) }); });
 

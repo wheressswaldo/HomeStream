@@ -448,7 +448,7 @@
       <div class="sheet-hero ${it.backdrop ? '' : 'no-art'}" style="${it.backdrop ? `background-image:url('${esc(it.backdrop)}')` : `background:${fallbackBg(it)}`}">
         <div>
           ${it.logo ? `<img class="hero-logo" src="${esc(it.logo)}" alt="${esc(it.title)}">` : `<h1>${esc(it.title)}</h1>`}
-          <div class="hero-actions"><button class="btn btn-play" id="d-play">${ICON_PLAY}${esc(playLabel)}${remaining}</button>${listButton(it.key)}
+          <div class="hero-actions"><button class="btn btn-play" id="d-play">${ICON_PLAY}${esc(playLabel)}${remaining}</button>${it.type === 'show' && hosting() ? `<button class="btn btn-ghost" id="d-queue">${ICON_QUEUE}Queue unwatched</button>` : ''}${listButton(it.key)}
           ${it.resume && it.resume.position ? `<button class="btn btn-ghost" id="d-restart">${ICON_RESTART}Start Over</button>` : ''}</div>
         </div>
       </div>
@@ -461,6 +461,7 @@
           </div>
           <div class="side">
             ${it.type === 'movie' ? `<p><button class="linkish" id="d-watched">${movieWatched(it) ? 'Mark as not watched' : 'Mark as watched'}</button></p>` : ''}
+            ${it.type === 'movie' && hosting() ? `<p><button class="linkish" data-queue="${it.resume ? it.resume.fileId : it.files[0].id}">Add to the Watch Party queue</button></p>` : ''}
             ${it.genres.length ? `<p><b>Genres:</b> ${esc(it.genres.join(', '))}</p>` : ''}
             ${tech}
             ${audioLine(it)}
@@ -490,6 +491,8 @@
     if (sel) sel.onchange = () => { $$('.episodes', sheet).forEach((el) => { el.hidden = el.dataset.season !== sel.value; }); };
     if ($('#d-fix')) $('#d-fix').onclick = () => fixMatch(it);
     if ($('#d-watched')) $('#d-watched').onclick = () => markWatched(it, it.files.map((f) => f.id), !movieWatched(it), '#d-watched');
+    $$('[data-queue]', sheet).forEach((b) => { b.onclick = () => queueAdd(it, [b.dataset.queue]); });
+    if ($('#d-queue')) $('#d-queue').onclick = () => queueUnwatched(it);
     $$('[data-mark]', sheet).forEach((b) => { b.onclick = () => markWatched(it, [b.dataset.mark], b.getAttribute('aria-pressed') !== 'true', `[data-mark="${b.dataset.mark}"]`); });
     $$('[data-mark-season]', sheet).forEach((b) => {
       const eps = it.seasons.find((s) => String(s.number) === b.dataset.markSeason).episodes;
@@ -546,7 +549,7 @@
         <span class="num">${e.episode}</span>
         <span class="thumb" style="background:${fallbackBg(it)}">${e.still ? `<img loading="lazy" decoding="async" src="${esc(e.still)}" alt="">` : ''}<span class="play-glyph">${ICON_PLAY}</span>${pct ? `<span class="bar"><i style="width:${pct}%"></i></span>` : ''}</span>
         <span><span class="ep-head">${esc(e.title)}<span>${fmtTime(e.duration)}</span></span><p>${esc(e.overview)}</p><span class="tech">${badgesHtml(e.badges)}</span></span>
-      </button><button class="ep-mark" data-mark="${e.id}" aria-pressed="${seen}" aria-label="Episode ${e.episode} watched" title="${seen ? 'Mark as not watched' : 'Mark as watched'}">${ICON_CHECK}</button></div>`;
+      </button><button class="ep-mark" data-mark="${e.id}" aria-pressed="${seen}" aria-label="Episode ${e.episode} watched" title="${seen ? 'Mark as not watched' : 'Mark as watched'}">${ICON_CHECK}</button>${hosting() ? `<button class="ep-mark" data-queue="${e.id}" aria-label="Add episode ${e.episode} to the Watch Party queue" title="Add to the Watch Party queue">${ICON_QUEUE}</button>` : ''}</div>`;
     }).join('')}</div>`).join('')}`;
   }
 
@@ -680,7 +683,7 @@
     const eps = item.seasons.flatMap((s) => s.episodes);
     const i = eps.findIndex((e) => e.id === fileId);
     const e = eps[i];
-    return { title: item.title, sub: e ? `S${e.season}:E${e.episode} “${e.title}”` : '', next: eps[i + 1] || null };
+    return { title: item.title, sub: e ? `S${e.season}:E${e.episode} “${e.title}”` : '', next: (e && eps.slice(i + 1).find((x) => x.season !== e.season || x.episode !== e.episode)) || null }; // not another version
   }
 
   function fileOf(fileId) {
@@ -707,7 +710,7 @@
 
   // `wait`: returns a promise that settles once the PC has it (closing the player shows the new Resume point right away).
   function saveProgress(final, wait) {
-    if (!P.fileId || !P.plan) return Promise.resolve();
+    if (!P.fileId || !P.plan || P.planFile !== P.fileId || !P.gotMeta) return Promise.resolve();
     const duration = P.plan.duration || video.duration || 0;
     const position = currentPosition();
     if (!position) return Promise.resolve();
@@ -799,11 +802,13 @@
         if (!P.skipDismissed.has(id)) return { id, kind: s.kind, label: s.label, end: s.end };
       }
     }
-    const { next } = episodeContext(P.item, P.fileId);
-    if (next && !P.skipDismissed.has('ending')) {
+    const next = nextEpisode();
+    const queued = queuedNext();
+    if ((queued || next) && !P.skipDismissed.has('ending')) {
       const ed = skips.find((s) => s.kind === 'ending');
       const start = ed ? ed.start : (dur >= 600 ? dur - 60 : Infinity);
       if (t >= start && t < dur - 1) {
+        if (queued) return { id: 'ending', kind: 'next', label: 'Next in Queue', sub: queueName(queued), queued };
         return { id: 'ending', kind: 'next', label: 'Next Episode', sub: `S${next.season}:E${next.episode}`, next };
       }
     }
@@ -813,6 +818,7 @@
     if (!act) return;
     P.skipDismissed.add(act.id);
     hideSkip();
+    if (act.queued) { playUpNext(); return; }
     if (act.kind === 'next' && act.next) {
       saveProgress(true);
       playFile(act.next.id, { item: P.item });
@@ -822,8 +828,8 @@
   }
   function updateSkip() {
     const act = activeSkipAt(currentPosition());
-    const prevId = P.skipActive && P.skipActive.id;
-    if ((act && act.id) === prevId) return;
+    const prev = P.skipActive;
+    if ((act && act.id) === (prev && prev.id) && (act && act.sub) === (prev && prev.sub)) return; // sub: the queue can change
     P.skipActive = act;
     const w = $('#skip-wrap');
     if (!act) { w.hidden = true; w.innerHTML = ''; return; }
@@ -837,16 +843,20 @@
   video.addEventListener('ended', () => {
     hideSkip();
     saveProgress(true);
-    const { next } = episodeContext(P.item, P.fileId);
-    if (!next) return;
+    const next = nextEpisode();
+    if (!queuedNext() && !next) return;
+    const go = () => playUpNext(next);
     let n = 8;
     const box = $('#next-up');
-    box.innerHTML = `${next.still ? `<img src="${esc(next.still)}" alt="">` : ''}<div><div class="next-in">Next episode in ${n}</div><strong>S${next.season}:E${next.episode} ${esc(next.title)}</strong><br><button class="btn btn-play" id="next-now">${ICON_PLAY}Play now</button></div>`;
-    $('#next-now').onclick = () => playFile(next.id, { item: P.item });
-    const countEl = box.querySelector('.next-in');
+    box.innerHTML = `${next && next.still ? `<img src="${esc(next.still)}" alt="">` : ''}<div><div class="next-in"></div><strong></strong><br><button class="btn btn-play" id="next-now">${ICON_PLAY}Play now</button></div>`;
+    $('#next-now').onclick = go;
     const tick = () => {
-      if (countEl) countEl.textContent = `Next episode in ${n}`;
-      if (n-- <= 0) playFile(next.id, { item: P.item }); else P.nextTimer = setTimeout(tick, 1000);
+      const q = queuedNext(); // looked up each time: the queue can change during the countdown
+      if (!q && !next) { box.hidden = true; return; }
+      if ($('img', box)) $('img', box).hidden = !!q;
+      $('.next-in', box).textContent = `${q ? 'Next in the queue' : 'Next episode'} in ${n}`;
+      $('strong', box).textContent = q ? queueName(q) : `S${next.season}:E${next.episode} ${next.title}`;
+      if (n-- <= 0) go(); else P.nextTimer = setTimeout(tick, 1000);
     };
     box.hidden = false; tick();
   });
@@ -1132,6 +1142,7 @@
     root: $('#player'), player, store, toast,
     call: pApi,
     refresh: () => { if (!WP.esOpen) pollHost(); },
+    renderQueue,
   });
   const partyName = () => ((state.lib && state.lib.me && state.lib.me.user) || store.get('hs.party.name') || '').trim();
 
@@ -1188,7 +1199,7 @@
   }
   /** A user in the party played, paused or jumped: this player does it, and everyone follows it as always. */
   function userActed(d) {
-    if (!P.plan || !chat.acted(d)) return;
+    if (!P.plan || P.planFile !== P.fileId || !chat.acted(d)) return;
     if (d.action === 'play') video.play().catch(() => {});
     if (d.action === 'pause') video.pause();
     if (d.action === 'seek' && player.seekTo(d.pos)) partyReport(true);
@@ -1248,14 +1259,15 @@
     }
   }
   function partyReport(force) {
-    if (!WP.token || !WP.info || !WP.info.mine || !P.fileId || !P.plan) return;
+    if (!WP.token || !WP.info || !WP.info.mine || !P.fileId || !P.plan || P.planFile !== P.fileId) return;
     const now = Date.now();
     if (!force && now - WP.lastReport < 900) return;
     WP.lastReport = now;
     const ctx = episodeContext(P.item, P.fileId);
-    // While the host's initial resume seek hasn't settled yet, send P.start (paused) so guests don't start at 0s and jump.
+    // Until the video has loaded, currentTime can still be the previous one's. While the host's initial resume seek hasn't
+    // settled yet, send P.start (paused) so guests don't start at 0s and jump.
     const cur = currentPosition();
-    const pos = (!P.gotMeta || (video.paused && cur < 1)) && P.start > 1 ? P.start : cur;
+    const pos = !P.gotMeta || (video.paused && cur < 1 && P.start > 1) ? P.start : cur;
     const body = {
       fileId: P.fileId, itemKey: (P.item && P.item.key) || '', title: ctx.title, sub: ctx.sub,
       art: (P.item && (P.item.backdrop || P.item.poster)) || '', pos, duration: P.plan.duration || video.duration || 0,
@@ -1266,6 +1278,141 @@
   function partyStopped() { if (WP.token && WP.info && WP.info.mine) pApi('/api/party/host', { idle: true }).catch(() => {}); }
   ['play', 'pause', 'seeked', 'playing', 'ratechange', 'loadedmetadata', 'ended'].forEach((ev) => video.addEventListener(ev, () => partyReport(true)));
   setInterval(() => { if (WP.token && WP.info && WP.info.mine && !$('#player').hidden) partyReport(false); }, 2000);
+
+  // ----- the queue: kept by the server, started by this player
+  const ICON_QUEUE = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M4 6h16M4 12h9M4 18h9M18 12v8M14 16h8"/></svg>';
+  const partyQueue = () => (hosting() && WP.state && WP.state.queue) || [];
+  const queuedNext = () => HSSubs.queueNext(partyQueue());
+  /** The show's own next episode, unless the queue already played it: the two could take turns forever. */
+  function nextEpisode() {
+    const { next } = episodeContext(P.item, P.fileId);
+    const played = partyQueue().filter((q) => q.watched).map((q) => q.fileId);
+    return next && !HSSubs.versionIds(P.item.seasons.flatMap((s) => s.episodes), next.id).some((id) => played.includes(id)) ? next : null;
+  }
+  const ICON_GRIP = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M5 8h14M5 12h14M5 16h14"/></svg>';
+  const queueName = (q) => (q.sub ? `${q.title} · ${q.sub}` : q.title);
+  const queuedIds = () => new Set(WP.state ? WP.state.queue.filter((q) => !q.watched).map((q) => q.fileId) : []); // watched ones can be queued again
+  /** Queue these files, in this order. Queued ones are sent too, so the server can put them in line with the new ones. */
+  async function queueAdd(it, ids) {
+    if (!WP.state) await pollHost(); // just after a reload: what plays and what is queued isn't known yet
+    const { state: now, queue = [], queueMax = 20 } = WP.state || {};
+    const queued = queuedIds();
+    // One entry per episode or movie, whichever version: all of a movie's files are the same movie.
+    const versions = (id) => (it.type === 'movie' ? it.files.map((f) => f.id) : HSSubs.versionIds(it.seasons.flatMap((s) => s.episodes), id));
+    const isPlaying = (same) => !!now && same.includes(now.fileId);
+    const fresh = ids.filter((id) => {
+      const same = versions(id);
+      return !same.some((v) => queued.has(v)) && (!isPlaying(same) || queue.some((q) => q.watched && same.includes(q.fileId)));
+    });
+    const send = new Set(fresh.slice(0, queueMax));
+    const files = ids.filter((id) => queued.has(id) || send.has(id)).map((id) => ({ fileId: id, sub: episodeContext(it, id).sub }));
+    if (!files.length) { toast(isPlaying(versions(ids[0])) ? 'Already playing' : 'Already in the Watch Party queue'); return; }
+    try {
+      const { added } = await pApi('/api/party/queue', { title: it.title, files });
+      const left = fresh.length - added;
+      toast(!fresh.length ? 'Already in the Watch Party queue' : !left ? 'Added to the Watch Party queue'
+        : added ? `Added ${added}. The queue holds ${queueMax}, so ${left} didn’t fit.` : `The queue is full (${queueMax} titles). Remove some to add more.`);
+    } catch (e) { toast(e.message); }
+    if (!WP.esOpen) pollHost();
+  }
+  async function queueUnwatched(it) {
+    if (!WP.state) await pollHost();
+    const eps = it.seasons.flatMap((s) => s.episodes); // by season and episode, specials last
+    const now = WP.state && WP.state.state;
+    const ids = HSSubs.episodesToQueue(eps, queuedIds(), now && now.fileId);
+    if (ids.length) queueAdd(it, ids); else toast('No other unwatched episodes');
+  }
+  async function queueDrop(change) {
+    const r = await pApi('/api/party/queue', change);
+    if (!WP.esOpen) pollHost();
+    return r;
+  }
+  /** Play the next queued title whose file is there, else this episode. */
+  async function playUpNext(next) {
+    for (let q = queuedNext(); q; q = queuedNext()) if (await playQueued(q)) return;
+    if (next) playFile(next.id, { item: P.item }); else $('#next-up').hidden = true;
+  }
+  /** @returns {boolean} false when its file is missing: it stays in the queue, marked */
+  async function playQueued(q) {
+    player.prime();
+    clearTimeout(P.nextTimer); $('#next-up').hidden = true; // or the countdown could start something too while this one loads
+    try {
+      const { fileId, itemKey } = await queueDrop({ take: q.id });
+      if (!fileId) {
+        if (WP.state) WP.state.queue = WP.state.queue.map((x) => (x.id === q.id ? { ...x, missing: true } : x)); // the server's update may come later
+        toast(`“${queueName(q)}” is missing its file`);
+        return false;
+      }
+      const item = await prefetchItem(itemKey);
+      const { progress: p } = findEpisode(item, fileId) || (item.files || []).find((f) => f.id === fileId) || {};
+      await playFile(fileId, { start: p && !p.finished ? p.position : 0, item });
+    } catch (e) { toast(e.message); }
+    return true;
+  }
+  function renderQueue(box, queue, open = true) {
+    if (!box || box._dragging) return;
+    drawQueue(box, queue);
+    const now = $('.wp-qplaying', box);
+    if (!now) box._now = null;
+    else if (box.clientHeight && open && box._now !== now.dataset.qid) { // bring what plays into view, also when the chat is opened later
+      box._now = now.dataset.qid;
+      box.scrollTop += now.getBoundingClientRect().top - box.getBoundingClientRect().top - 40;
+    }
+  }
+  function drawQueue(box, queue) {
+    const sig = JSON.stringify(queue);
+    if (box._sig === sig) return;
+    box._sig = sig;
+    const held = document.activeElement && box.contains(document.activeElement) && document.activeElement.dataset.qgrip;
+    box.innerHTML = queue.length ? `<h3>Queue <button class="linkish" data-qclear>Clear queue</button></h3>${queue.map((q) => `<div class="wp-person${q.missing ? ' wp-qmissing' : ''}${q.watched ? ' wp-qwatched' : ''}${q.playing ? ' wp-qplaying' : ''}" data-qid="${q.id}"${q.playing ? ' aria-current="true"' : ''}><button class="wp-qgrip" data-qgrip="${q.id}" title="Drag to reorder" aria-label="Move ${esc(queueName(q))}: drag, or press the up and down arrow keys">${ICON_GRIP}</button><span class="wp-qname">${esc(q.title)} <small>${esc(q.sub)}${q.missing ? ' File missing' : ''}${q.watched ? ' ✓ Watched' : ''}${q.playing ? ' Playing' : ''}</small></span>${q.missing || (q.playing && !$('#player').hidden) ? '' : `<button class="linkish" data-qplay="${q.id}" aria-label="Play ${esc(queueName(q))}">Play</button>`}<button class="linkish" data-qdrop="${q.id}" aria-label="Remove ${esc(queueName(q))}">Remove</button></div>`).join('')}`
+      : '<h3>Queue</h3><p class="hint">Nothing queued. While you host, the pages of movies and shows have buttons to add to the queue.</p>';
+    const of = (id) => queue.find((q) => q.id === Number(id));
+    $$('[data-qplay]', box).forEach((b) => { b.onclick = () => playQueued(of(b.dataset.qplay)); });
+    $$('[data-qdrop]', box).forEach((b) => { b.onclick = () => queueDrop({ remove: Number(b.dataset.qdrop) }).catch((e) => toast(e.message)); });
+    if ($('[data-qclear]', box)) $('[data-qclear]', box).onclick = () => queueDrop({ clear: true }).catch((e) => toast(e.message));
+    $$('[data-qgrip]', box).forEach((b) => {
+      b.onpointerdown = (e) => { if (e.button === 0) dragQueued(box, b.closest('[data-qid]'), e); };
+      b.onkeydown = (e) => {
+        const step = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+        if (!step) return;
+        e.preventDefault(); e.stopPropagation(); // not the volume
+        const i = queue.findIndex((q) => q.id === Number(b.dataset.qgrip));
+        if (queue[i + step]) moveQueued(box, queue[i].id, queue[step < 0 ? i - 1 : i + 2]);
+      };
+    });
+    if (held && $(`[data-qgrip="${held}"]`, box)) $(`[data-qgrip="${held}"]`, box).focus();
+  }
+  const redrawQueue = (box) => { box._sig = ''; renderQueue(box, WP.state ? WP.state.queue : []); };
+  /** @param next the entry it goes above; none: to the end */
+  function moveQueued(box, id, next) {
+    queueDrop({ move: id, before: next ? next.id : 0 }).catch((e) => { toast(e.message); redrawQueue(box); });
+  }
+  function dragQueued(box, row, e) {
+    let { clientY: y } = e;
+    const after = row.nextElementSibling;
+    box._dragging = true; // updates wait until it is dropped
+    box.setPointerCapture(e.pointerId); // the box, since moving the row would end its own capture
+    row.classList.add('wp-qdragged');
+    const follow = () => {
+      const { top, bottom } = box.getBoundingClientRect();
+      if (y < top + 45) box.scrollTop -= 8; else if (y > bottom - 20) box.scrollTop += 8;
+      const next = $$('[data-qid]', box).find((r) => { const b = r.getBoundingClientRect(); return r !== row && b.top + b.height / 2 > y; }) || null;
+      if (row.nextElementSibling !== next) box.insertBefore(row, next);
+    };
+    // A timer, so that the list keeps scrolling while the pointer rests at its edge.
+    const timer = setInterval(() => { if (box.isConnected) follow(); else clearInterval(timer); }, 30);
+    box.onpointermove = (ev) => { y = ev.clientY; };
+    box.onpointerup = box.onpointercancel = (ev) => {
+      clearInterval(timer);
+      follow(); // a quick drag can end before the timer runs
+      box._dragging = false;
+      box.onpointermove = box.onpointerup = box.onpointercancel = null;
+      row.classList.remove('wp-qdragged');
+      const next = row.nextElementSibling;
+      if (ev.type === 'pointercancel' || next === after) redrawQueue(box);
+      else moveQueued(box, Number(row.dataset.qid), next && { id: Number(next.dataset.qid) });
+    };
+  }
 
   // ----- the panel (top-right button)
   function openParty() {
@@ -1308,6 +1455,7 @@
     } else {
       box.innerHTML = `<h2>Your Watch Party</h2>
         <p class="hint">Close this and play something: it plays for everyone, in sync. Pausing and seeking carry over too.</p>
+        <div id="wp-queue"></div>
         <h3>Invite friends</h3>
         <div id="wp-link"><p class="hint">Loading the link…</p></div>
         <p class="hint">Everyone uses this same link (up to 10 people). It stops working when the party ends, which is 12 hours after it started at the latest. Nobody without the link can find or join. If it leaks, make a new one: the old link stops working, and people already inside stay.</p>
@@ -1350,10 +1498,13 @@
     $('#wp-url').onfocus = (e) => e.target.select();
     $('#wp-renew').onclick = () => { if (confirm('Make a new link? The current one will stop working.')) showLink(true); };
   }
-  /** Who is here, in the Watch Party screen. */
+  /** Who is here and what is queued, in the Watch Party screen. */
   function updateParty() {
-    const d = WP.state, people = $('#wp-people');
-    if (!d || !people) return;
+    const d = WP.state;
+    if (!d) return;
+    renderQueue($('#wp-queue'), d.queue);
+    const people = $('#wp-people');
+    if (!people) return;
     const sig = JSON.stringify(d.people);
     if (people._sig === sig) return;
     people._sig = sig;

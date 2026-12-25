@@ -479,6 +479,16 @@ select option { background: var(--bg-2); color: var(--text); }
 .wp-people { display: flex; flex-direction: column; gap: 2px; }
 .wp-person { display: flex; align-items: center; gap: 10px; min-height: 40px; }
 .wp-person span { font-weight: 600; }
+.wp-qname { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .wp-person small { color: var(--muted); flex: 1; }
+.wp-qwatched .wp-qname { color: var(--muted); }
+.wp-qplaying { background: rgba(255,255,255,.1); box-shadow: inset 3px 0 var(--accent); border-radius: 6px; }
+.wp-qdragged { background: var(--bg-3); opacity: .7; }
+.wp-qgrip { flex: none; width: 32px; height: 40px; margin-right: -6px; display: grid; place-items: center; background: none; border: 0; color: var(--muted); cursor: grab; touch-action: none; }
+.wp-qmissing .wp-qname, .wp-qmissing small { color: #ff5c5c; }
 .wp-end { margin-top: 26px; }
+.wp-pqueue h3 { font-size: 13.5px; }
+#wp-queue { max-height: 220px; margin-top: 18px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #5a5a6b transparent; } /* as tall as the chat box below it */
+.wp-pqueue h3, #wp-queue h3 { position: sticky; top: 0; margin: 0; padding: 4px 0; background: var(--bg-2); }
+.wp-pqueue h3 .linkish, .party h3 .linkish { margin-left: 8px; font-weight: 400; }
 .party { padding-top: 22px; }

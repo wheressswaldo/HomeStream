@@ -62,7 +62,7 @@ Open **Browse** for **Movies**, **TV Shows**, and **Anime** (with matching tabs 
 
 Search ignores accents and punctuation (`spiderman`, `wall e`), accepts words in any order together with a year or genre (`batman 2022`), and also finds a title by its release's own name or its original and romaji names from TMDB (`Shingeki no Kyojin` or `進撃の巨人` for *Attack on Titan*). In the browser, romaji spelling variants such as `toukyou`/`tokyo` and `wo`/`o` count as the same.
 
-On a title's page, the check beside an episode marks it watched or not watched; **Mark all as watched** does a whole season, and movies have their own **Mark as watched**. On the TV, press Down from an episode for the same choices. If a title was recognized wrongly, click **Wrong title?** on your home network and pick the right one from the TMDB results.
+On a title's page, the check beside an episode marks it watched or not watched; **Mark all as watched** does a whole season, and movies have their own **Mark as watched**. On the TV, press Down from an episode for the same choices. Versions of the same episode (such as 1080p and 4K) share one place and watched mark. If a title was recognized wrongly, click **Wrong title?** on your home network and pick the right one from the TMDB results.
 
 Keyboard shortcuts in the player:
 
@@ -129,9 +129,13 @@ Anyone on your home network or signed in joins as a user; everyone else with the
 
 | | Host | User | Guest |
 |---|---|---|---|
-| Chat, change own audio and subtitles | Yes | Yes | Yes |
+| Chat, view queue, change own audio and subtitles | Yes | Yes | Yes |
 | Play, pause and seek | Yes | Yes | No |
-| Choose what plays, kick, share the link, end the party | Yes | No | No |
+| Choose what plays, manage queue, kick, share the link, end the party | Yes | No | No |
+
+To line up what plays next, use **Queue unwatched** on a show's page, the queue button beside an episode, or **Add to the Watch Party queue** on a movie's page. The queue holds up to 20 titles and continues half-watched ones where you left off. Missing files turn red and are skipped. Only the host can drag entries to reorder or edit them; everyone else sees the list.
+
+![The queue above the chat: a watched episode, the one playing highlighted, and four titles waiting](docs/media/watch-party-queue.png)
 
 ![Messages rise over Low Tide and fade while the conversation stays visible in Stream Chat](docs/media/watch-party-floating-chat.gif)
 

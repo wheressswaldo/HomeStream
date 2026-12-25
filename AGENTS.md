@@ -19,14 +19,14 @@ HomeStream is a **zero-npm-dependency Node.js** personal media server (`server.j
 | `lib/control.js` and `lib/control-ui/` | One hour of in-memory host metrics, job estimates, work queues, playback, and cache controls |
 | `lib/timing.js` | Windows background timing pass and progress saved in `data/timing.json` |
 | `lib/state.js` | Safe reads and writes for JSON state files, with `.bak` recovery |
-| `lib/party.js` | Watch Party state machine, sub-second SSE sync, chat, floating reactions, invite-link guest tokens, and roles |
+| `lib/party.js` | Watch Party state machine, sub-second SSE sync, chat, queue, floating reactions, invite-link guest tokens, and roles |
 | `lib/remote.js` | Outside-the-home HTTPS (HTTP/2 + HTTP/1.1) server on port `8443`, Let's Encrypt ACME (`lib/acme.js`), DuckDNS, UPnP (`lib/upnp.js`), user accounts |
 | `lib/tv.js` | Samsung Tizen AVPlay streaming adapter (MPEG-TS live remux/transcode + TV CORS) |
 | `public/tokens.css` | Shared palette, navigation, and interaction styles. Every top bar uses its `.brand` and `.bar-link` classes; keep page styles inside `main` so they cannot change the bar. The party room loads the same file through `/party/tokens.css`. |
 | `public/top-actions.js` | Shared top bar buttons (Sharing, Switch profile), the browser's saved profile, and the Sharing dialog; `public/host-bar.js` adds them to host pages |
 | `public/accent.js` | Applies the last opened profile's accent color before a page draws |
 | `public/player-core.js` and `public/player.css` | Shared video player: streaming, subtitles, audio tracks, and controls |
-| `public/party-chat.js` and `public/party-chat.css` | Watch Party chat, viewer list, floating emotes, role permissions, and sending and showing who played, paused or seeked |
+| `public/party-chat.js` and `public/party-chat.css` | Watch Party chat, queue, viewer list, floating emotes, role permissions, and sending and showing who played, paused or seeked |
 | `public/` | Web/mobile SPA (`index.html`, `app.js`, `style.css`, `subs-core.js`, `search-core.js`, `emotes.js`, and `focus.js`, which drops focus after mouse clicks) + Watch Party room (`public/party/`) + Samsung TV UI (`public/tv/`) |
 | `tools/` | Optional utilities: `fetch-7tv.js`, `convert-universal.js`, `crop-detect.js`, `tray/`, `tv/` |
 

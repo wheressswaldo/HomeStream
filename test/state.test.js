@@ -75,3 +75,19 @@ test('marking watched, and a fixed title that later episodes follow', async (t) 
   assert.ok(Object.values(lib.db.files).every((f) => f.itemKey === 'show:wrong name'));
   lib.flush(); // no save left waiting when the folder goes
 });
+
+test('versions of one episode share the latest place; other episodes, long double episodes and movies do not', (t) => {
+  const dir = folder(t);
+  const lib = new Library({ dataDir: dir, mediaDirs: [path.join(dir, 'Media')] });
+  const add = (id, parsed, duration = 1200) => { lib.db.files[id] = { id, probe: { duration }, parsed, itemKey: 'x' }; };
+  const ep = (season, episode) => ({ type: 'episode', season, episode });
+  add('hd', ep(1, 1)); add('uhd', ep(1, 1), 1210); add('double', ep(1, 1), 2400); add('two', ep(1, 2)); add('s2', ep(2, 1));
+  add('m1', { type: 'movie' }); add('m2', { type: 'movie' });
+  const saved = { uhd: { position: 600, updatedAt: 1 }, m1: { position: 5, updatedAt: 1 } };
+  const place = (id) => { const p = lib.sharedProgress(id, (x) => saved[x]); return p && [p.position, p.fileId]; };
+  assert.deepEqual(place('hd'), [600, 'uhd']);
+  saved.hd = { position: 700, updatedAt: 2 };
+  assert.deepEqual(place('uhd'), [700, 'hd']);
+  for (const id of ['double', 'two', 's2', 'm2', 'gone']) assert.equal(place(id), null);
+  assert.deepEqual(lib.versionsOf(lib.file('hd')).map((f) => f.id), ['hd', 'uhd']); // marked not watched together
+});

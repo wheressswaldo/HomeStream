@@ -87,7 +87,7 @@ window.HSPlayer = { create(page) {
   </div>`);
   const video = $('#video'), stage = $('#player-stage'), bar = $('#player-bar');
   // key: what choices are remembered by (the show or movie); sub: the line under the title; fps: for single-picture steps
-  const P = { fileId: null, key: '', sub: '', fps: 0, plan: null, planGen: 0, offset: 0, hls: null, airplay: false, retried: false, audio: undefined, noDirect: new Set(), noHlsJs: new Set(), noWhole: new Set(), gotMeta: false, start: 0 };
+  const P = { fileId: null, planFile: null, key: '', sub: '', fps: 0, plan: null, planGen: 0, offset: 0, hls: null, airplay: false, retried: false, audio: undefined, noDirect: new Set(), noHlsJs: new Set(), noWhole: new Set(), gotMeta: false, start: 0 };
 
   function currentPosition() { return (P.offset || 0) + (video.currentTime || 0); }
   function clog(event, extra = {}) {
@@ -148,7 +148,7 @@ window.HSPlayer = { create(page) {
     if (!stayFull && fullscreenEl()) toggleFullscreen();
     hideMenus(); showMsg('');
     hidePreview(); seek.hidden = true;
-    P.fileId = null; P.plan = null;
+    P.fileId = null; P.plan = null; P.planFile = null;
     renderBar();
   }
 
@@ -176,7 +176,7 @@ window.HSPlayer = { create(page) {
       return;
     }
     if (P.plan) page.discard(P.plan);
-    P.plan = plan;
+    P.plan = plan; P.planFile = P.fileId; // until these match, the plan and position are still the previous video's
     seek.hidden = !(plan.duration > 1);
     slider.max = Math.max(1, Math.ceil(plan.duration || 0) - 1);
     slider.value = Math.max(0, Math.min(+slider.max, Math.round(start || 0)));

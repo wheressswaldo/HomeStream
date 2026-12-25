@@ -456,5 +456,23 @@
     if (dir > 0 && next > last) return now;
     return (Math.max(0, next > last ? last : next) + 0.5) / rate;
   }
-  window.HSSubs = { LANG_BASE, scriptOfLang, scriptOfCues, trackLangOf, langOrder, subLangs, vttCues, mergeVtt, subInfo, pickSubs, subsToRestore, singleOf, dualUrl, liftCues, fitVideo, placeCues, layoutVideo, observeLayout, applySubsScript, SCRIPT_CLASSES, APPLE_MEDIA, detectCaps, capsQuery, readChoices, saveChoice, showTrack, stepVolume, frameTime };
+  /** What "Queue unwatched" sends, in order: queued files, to stay in line, and one file of each other episode. An episode can
+   *  have several files (versions): none is added if any of them was watched, is queued or is playing. */
+  function episodesToQueue(eps, queued, playing) {
+    return eps.filter((e, i) => queued.has(e.id) || !eps.some((x, j) => x.season === e.season && x.episode === e.episode
+      && ((x.progress && x.progress.finished) || queued.has(x.id) || x.id === playing || j < i))).map((e) => e.id);
+  }
+  /** The files of the same episode as this one, itself included; the server's rule (versionsOf in lib/library.js). */
+  function versionIds(eps, id) {
+    const e = eps.find((x) => x.id === id);
+    return eps.filter((x) => x === e || (x.season === e.season && x.episode === e.episode
+      && Math.abs(x.duration - e.duration) <= Math.max(x.duration, e.duration) * 0.05)).map((x) => x.id);
+  }
+  /** The queue entry to play next: the one below what plays, watched or not. With no playing entry (it was removed), the first
+   *  unwatched one, so that the list doesn't start over. */
+  function queueNext(queue) {
+    const at = queue.findIndex((q) => q.playing);
+    return (at < 0 ? queue.filter((q) => !q.watched) : queue.slice(at + 1)).find((q) => !q.missing) || null;
+  }
+  window.HSSubs = { episodesToQueue, versionIds, queueNext, LANG_BASE, scriptOfLang, scriptOfCues, trackLangOf, langOrder, subLangs, vttCues, mergeVtt, subInfo, pickSubs, subsToRestore, singleOf, dualUrl, liftCues, fitVideo, placeCues, layoutVideo, observeLayout, applySubsScript, SCRIPT_CLASSES, APPLE_MEDIA, detectCaps, capsQuery, readChoices, saveChoice, showTrack, stepVolume, frameTime };
 })();

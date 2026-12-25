@@ -9,6 +9,7 @@
 //     refresh(),           called after sending or removing: ask for the party's state if no live connection is open
 //     gone(error),         optional: did sending fail because this viewer is no longer in the party?
 //     refused(error),      optional: a play, pause or seek did not reach the host
+//     renderQueue(box, q, open), optional: host's interactive queue renderer; without it, viewers see a read-only list
 //   });
 window.HSPartyChat = (() => {
   /** What each kind of participant may do. The server decides (lib/party.js); this only shapes the page. */
@@ -33,11 +34,11 @@ window.HSPartyChat = (() => {
   };
   const nameTag = (name, text = name) => { const b = el('b', '', text); b.style.color = `hsl(${HSEmotes.hue(name)} 70% 72%)`; return b; };
 
-  function create({ root, player, store, toast, call, refresh, gone, refused }) {
+  function create({ root, player, store, toast, call, refresh, gone, refused, renderQueue }) {
     const $ = (s) => root.querySelector(s);
     // since: the newest message seen. pending: sent, and not back from the server yet. sheet: a second chat, in the host's
     // Watch Party screen. Either can show without the other.
-    const C = { party: '', you: {}, people: [], messages: [], pending: [], since: 0, cid: 0, joined: false, unread: 0, collapsed: false,
+    const C = { party: '', you: {}, people: [], queue: [], messages: [], pending: [], since: 0, cid: 0, joined: false, unread: 0, collapsed: false,
       panel: null, input: null, quick: null, sheet: null };
     const logs = () => [C.panel && $('#wp-plog'), C.sheet && C.sheet.log].filter(Boolean);
     const isOpen = () => !!(C.panel && !C.panel.hidden && !C.panel.classList.contains('collapsed'));
@@ -96,9 +97,34 @@ window.HSPartyChat = (() => {
       while (log.children.length > 300 && !log.firstChild.dataset.cid) log.firstChild.remove();
       if (near) log.scrollTop = log.scrollHeight;
     }
+    function renderViewerQueue(box, queue) {
+      const sig = JSON.stringify(queue);
+      if (box._sig !== sig) {
+        box._sig = sig;
+        if (!queue.length) { box.textContent = ''; box._now = null; return; }
+        const ol = el('ol');
+        for (const q of queue) {
+          const li = el('li', ['missing', 'watched', 'playing'].filter((k) => q[k]).join(' '),
+            `${q.title}${q.sub ? ` · ${q.sub}` : ''}${q.missing ? ' · File missing' : ''}${q.watched ? ' · ✓ Watched' : ''}${q.playing ? ' · Playing' : ''}`);
+          if (q.playing) li.dataset.qid = String(q.id);
+          ol.append(li);
+        }
+        box.replaceChildren(el('b', '', 'Queue'), ol);
+      }
+      const now = box.querySelector('.playing');
+      if (!now) box._now = null;
+      else if (box.clientHeight && isOpen() && box._now !== now.dataset.qid) { // bring what plays into view, also when the chat is opened later
+        box._now = now.dataset.qid;
+        box.scrollTop += now.getBoundingClientRect().top - box.getBoundingClientRect().top - 40;
+      }
+    }
     function render(toEnd) {
       for (const log of logs()) fill(log, toEnd);
       if (!C.panel) return;
+      const qbox = $('#wp-pqueue');
+      qbox.hidden = !C.queue.length;
+      if (renderQueue) renderQueue(qbox, C.queue, isOpen());
+      else renderViewerQueue(qbox, C.queue);
       renderPeople();
       $('#wp-chat-dot').hidden = !C.unread;
     }
@@ -234,6 +260,7 @@ window.HSPartyChat = (() => {
           <span class="wp-ptitle">Stream Chat</span>
           <button type="button" class="wp-phbtn" id="wp-pusers-btn" aria-label="Users in chat" title="Users in chat">${ICON.people}<span id="wp-pcount">1</span></button>
         </div>
+        <div class="wp-pqueue" id="wp-pqueue" hidden></div>
         <div class="wp-pusers" id="wp-pusers" hidden></div>
         <div class="wp-log" id="wp-plog" role="log" aria-live="polite" aria-label="Chat"></div>
         <form class="wp-send" id="wp-psend" autocomplete="off"><input id="wp-pmsg" maxlength="500" placeholder="Say something" aria-label="Message"><button type="submit">Send</button></form>
@@ -296,7 +323,7 @@ window.HSPartyChat = (() => {
     /** The party's state as the server sends it (stateFor in lib/party.js), with the messages since the last one. */
     function update(d) {
       if (d.id !== C.party) { clear(); C.party = d.id; HSEmotes.ensureLoaded(redrawEmotes); }
-      C.you = d.you; C.people = d.people;
+      C.you = d.you; C.people = d.people; C.queue = Array.isArray(d.queue) ? d.queue : [];
       for (const m of d.chat) {
         if (m.id <= C.since) continue;
         C.since = m.id;
@@ -313,9 +340,13 @@ window.HSPartyChat = (() => {
       render();
     }
     function clear() {
-      Object.assign(C, { party: '', you: {}, people: [], messages: [], pending: [], since: 0, joined: false, unread: 0, collapsed: false });
+      Object.assign(C, { party: '', you: {}, people: [], queue: [], messages: [], pending: [], since: 0, joined: false, unread: 0, collapsed: false });
       for (const log of logs()) { log.textContent = ''; log._seen = 0; }
-      if (C.panel) showPeople(false);
+      if (C.panel) {
+        const qbox = $('#wp-pqueue');
+        qbox.hidden = true; qbox.textContent = ''; qbox._sig = ''; qbox._now = null;
+        showPeople(false);
+      }
     }
     /** A second chat in the page's own log and form, until closeSheet. */
     function openSheet(log, form) {

@@ -1206,6 +1206,8 @@ function serveParty(req, res, name, q = {}) {
   // Besides the emotes and icons, these are all an invite guest can load from public/.
   const FILES = { 'room.js': 'room.js', 'room.css': 'room.css', 'hls.min.js': path.join('..', 'vendor', 'hls.min.js') };
   for (const f of ['tokens.css', 'accent.js', 'player-core.js', 'player.css', 'party-chat.js', 'party-chat.css', 'focus.js', 'subs-core.js', 'subs.css', 'emotes.js', 'emotes.css']) FILES[f] = path.join('..', f);
+  // The styled subtitle renderer, which finds its other files by their place next to jassub.js.
+  for (const f of ['jassub.js', 'default.woff2', 'worker/worker.js', 'wasm/jassub-worker.js', 'wasm/jassub-worker.wasm', 'wasm/jassub-worker-modern.js', 'wasm/jassub-worker-modern.wasm']) FILES[`jassub/${f}`] = path.join('..', 'vendor', 'jassub', f);
   if (name && Object.hasOwn(FILES, name)) {
     const file = path.join(PUBLIC, 'party', FILES[name]);
     const cache = q.v && q.v === assetVer(file) ? 'public, max-age=31536000, immutable' : 'no-cache';
@@ -1337,7 +1339,7 @@ async function handle(req, res, ctx = HOME) { // eslint-disable-line complexity
 
   // Watch Party pages: /party (the room), /party/<token> (an invite link's page), and the room's own files. No secrets in them:
   // what a visitor may do is decided by their token in the API below.
-  if (a === 'party' && !c && ['GET', 'HEAD'].includes(req.method)) return serveParty(req, res, b, q);
+  if (a === 'party' && (!c || b === 'jassub') && ['GET', 'HEAD'].includes(req.method)) return serveParty(req, res, parts.slice(1).join('/'), q);
   if (a === 'api' && b === 'party') return party.api(req, res, parts.slice(2), ctx, q, { readBody, send, ip });
 
   if (a === 'api') {
@@ -1514,7 +1516,11 @@ async function handle(req, res, ctx = HOME) { // eslint-disable-line complexity
     // A player opened before its MKV became an MP4 asks for the old file's tracks: they're in the .mks now.
     const name = f.id !== b && f.sidecar && !c.startsWith('m') && c !== 'fonts.json' ? `m${c}` : c;
     try {
-      if (name === 'fonts.json') return send(res, 200, await styled.fonts(f, jobs.subsDir(f.id)), { 'Cache-Control': 'no-cache' });
+      if (name === 'fonts.json') {
+        const fonts = await styled.fonts(f, jobs.subsDir(f.id));
+        // A Watch Party guest has no other way to /fonts than their own key.
+        return send(res, 200, ctx.guest ? fonts.map((x) => ({ ...x, url: `/pm/${ctx.person.mediaKey}${x.url}` })) : fonts, { 'Cache-Control': 'no-cache' });
+      }
       const file = await styled.ass(f, jobs.subsDir(f.id), name);
       if (!file) return send(res, 404, 'Not found');
       return serveFile(req, res, file, { cache: 'max-age=600', type: 'text/plain; charset=utf-8', zip: true });

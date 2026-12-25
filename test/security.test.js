@@ -31,6 +31,23 @@ test('Remote blocks host/LAN-only routes outside and guards prototype user keys'
   }
 });
 
+test('Watch Party guests reach the subtitle renderer and the fonts, and still nothing else', () => {
+  const address = (p, method = 'GET') => Remote.prototype.partyAddress(p, method, p.split('/').filter(Boolean));
+  for (const p of ['jassub.js', 'worker/worker.js', 'wasm/jassub-worker.wasm']) assert.equal(address(`/party/jassub/${p}`), 'page', p);
+  assert.equal(address('/party/jassub/jassub.js', 'POST'), null);
+  const key = 'k'.repeat(43);
+  assert.equal(address(`/pm/${key}/fonts/${'a'.repeat(32)}.ttf`), 'media');
+  for (const p of ['/party/other/x.js', '/party/jassub/other/x.js', '/party/jassub/wasm/x/y.js', '/party/jassub/../x.js', '/vendor/jassub/jassub.js', '/vendor/hls.min.js', '/fonts/a.ttf', '/api/library', '/api/preview/f', '/api/admin/sharing', '/control', '/clips', `/pm/${key}/api/library`, `/pm/${key}/vendor/hls.min.js`]) assert.equal(address(p), null, p);
+
+  const person = { hash: 'h', planFile: 'now' };
+  const party = { party: { state: { fileId: 'now' } }, byToken: new Map([['h', person]]) };
+  const allowed = (...parts) => Party.prototype.mediaAllowed.call(party, person, parts);
+  assert.ok(allowed('subs', 'now', 'fonts.json') && allowed('subs', 'now', '0.ass') && allowed('fonts', 'a.ttf'));
+  for (const parts of [['subs', 'other', 'fonts.json'], ['subs', 'other', '0.ass'], ['media', 'other'], ['api', 'library'], ['api', 'preview', 'now'], ['vendor', 'hls.min.js']]) assert.equal(allowed(...parts), false, parts.join('/'));
+  party.byToken.clear(); // removed from the party
+  assert.equal(allowed('fonts', 'a.ttf'), false);
+});
+
 test('Party.sameSite handles default ports and rejects bare Origin: null', () => {
   const p = new Party({ lib: { file: () => null }, plan: async () => ({ code: 404, body: {} }), stopLive: () => {}, log: () => {} });
   assert.equal(p.sameSite({ headers: { origin: 'https://example.org', host: 'example.org:443' }, socket: { encrypted: true } }, { remote: true }), true);

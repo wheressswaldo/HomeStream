@@ -48,7 +48,7 @@
     back: leave, skip() {}, closed() {},
     pickerOpen: () => chat.pickerOpen(), closePicker: () => chat.closePicker(), closeSide: () => chat.closeSide(),
     needsTap: () => { player.showMsg(null); $('#tap').hidden = false; },
-    hlsUrl: '/party/hls.min.js', plainSubs: true,
+    hlsUrl: '/party/hls.min.js', jassubUrl: '/party/jassub/jassub.js',
   });
   const { video, P } = player;
   const chat = HSPartyChat.create({

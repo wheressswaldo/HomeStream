@@ -61,6 +61,7 @@ window.HSPlayer = { create(page) {
     <div class="audio-menu" id="audio-menu" role="menu" aria-label="Audio" hidden></div>
     <div class="audio-menu subs-menu" id="subs-menu" role="menu" aria-label="Subtitles" hidden></div>
     <div class="player-msg" id="player-msg" hidden></div>
+    <div class="player-flash" id="player-flash" aria-hidden="true"></div>
     <button type="button" class="subs-chip" id="subs-chip" hidden>Black screen? Tap for plain subtitles</button>
     <div class="react-layer" id="react-layer" aria-hidden="true"></div>
     <div class="player-bar" id="player-bar">
@@ -354,6 +355,7 @@ window.HSPlayer = { create(page) {
       video.load();
     }
     // Ask to play right away: iPhones don't start loading a video until play is requested.
+    P.starting = true;
     const started = video.play();
     if (started) started.then(() => showMsg(null)).catch((e) => { clog('play-rejected', { name: e && e.name }); if (e && e.name === 'NotAllowedError') showMsg('Tap ▶ to start'); });
     clearTimeout(P.watchdog);
@@ -878,6 +880,19 @@ window.HSPlayer = { create(page) {
   video.addEventListener('playing', () => { showMsg(null); P.retried = false; clearTimeout(P.watchdog); if (P.plan) clog('playing'); wake(); });
   video.addEventListener('play', wake);
   video.addEventListener('pause', wake);
+  // Shows what just happened in the middle of the picture, whatever caused it (a click, a key, a media key, the party's
+  // host). Not for a stream starting by itself, reaching its end or being closed.
+  function flashState(e) {
+    const itself = P.starting && e.type === 'play';
+    P.starting = false;
+    if (itself || !P.plan || video.ended) return;
+    const flash = $('#player-flash');
+    flash.innerHTML = ICON[e.type];
+    flash.animate([{ opacity: 1 }, { opacity: 1, offset: 0.4 }, { opacity: 0 }], 700);
+  }
+  video.addEventListener('play', flashState);
+  video.addEventListener('pause', flashState);
+  video.addEventListener('playing', () => { P.starting = false; });
 
   // AirPlay: if the TV can't decode what we're sending (AV1, very high bitrate), switch streams.
   if (window.WebKitPlaybackTargetAvailabilityEvent) {

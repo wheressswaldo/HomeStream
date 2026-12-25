@@ -27,6 +27,12 @@
 }
 /* Loading: no box, only a shadow so the ring and text stay readable on a bright picture. */
 .player-msg.busy { background: none; filter: drop-shadow(0 0 3px rgba(0,0,0,.6)); }
+/* Play or pause, shown for a moment where the spinner goes and at its size (player-core.js fades it). */
+.player-flash {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 2; width: 64px; height: 64px; border-radius: 50%;
+  display: grid; place-items: center; background: rgba(0,0,0,.5); color: #fff; opacity: 0; pointer-events: none;
+}
+.player-flash svg { width: 48px; height: 48px; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
 /* Android only, the first few times styled subtitles start: a way out if they hide the picture on that device. */
 .subs-chip {
   position: absolute; left: 50%; top: calc(var(--safe-top) + 72px); transform: translateX(-50%); z-index: 2;

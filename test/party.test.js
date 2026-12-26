@@ -274,3 +274,31 @@ test('a queued title whose file is missing is marked and kept, and can play once
   assert.deepEqual(await marks(), [false, false, true]);
   assert.equal((await call(host, 'queue', { take: 2 })).body.fileId, 'f2');
 });
+
+test('stopping remembers the stopped queue entry for the host, and clears on play, remove or clear', async (t) => {
+  const { party, host, call, add } = setup(t);
+  const guest = 'g'.repeat(43);
+  party.addPerson(guest, 'guest', 'Guest');
+  await add('Show', 'f1', 'f2', 'f3');
+  const hostState = async () => (await call(host, 'state')).body;
+  assert.deepEqual([(await hostState()).queueLast, (await hostState()).queueResume], [0, false]);
+
+  await call(host, 'host', { fileId: 'f2', pos: 600, duration: 3000, playing: true });
+  await call(host, 'host', { idle: true });
+  assert.deepEqual([(await hostState()).queueLast, (await hostState()).queueResume], [2, true]);
+  assert.equal((await call(guest, 'state')).body.queueLast, undefined);
+
+  await call(host, 'host', { fileId: 'f2', pos: 2950, duration: 3000, playing: true });
+  assert.deepEqual([(await hostState()).queueLast, (await hostState()).queueResume], [0, false]);
+  await call(host, 'host', { idle: true });
+  assert.deepEqual([(await hostState()).queueLast, (await hostState()).queueResume], [2, false]);
+
+  await call(host, 'queue', { remove: 2 });
+  assert.deepEqual([(await hostState()).queueLast, (await hostState()).queueResume], [0, false]);
+
+  await call(host, 'host', { fileId: 'f3', pos: 100, duration: 3000, playing: true });
+  await call(host, 'host', { idle: true });
+  assert.equal((await hostState()).queueLast, 3);
+  await call(host, 'queue', { clear: true });
+  assert.deepEqual([(await hostState()).queueLast, (await hostState()).queueResume], [0, false]);
+});

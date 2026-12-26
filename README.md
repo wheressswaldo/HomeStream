@@ -133,7 +133,7 @@ Anyone on your home network or signed in joins as a user; everyone else with the
 | Play, pause and seek | Yes | Yes | No |
 | Choose what plays, manage queue, kick, share the link, end the party | Yes | No | No |
 
-To line up what plays next, use **Queue unwatched** on a show's page, the queue button beside an episode, or **Add to the Watch Party queue** on a movie's page. The queue holds up to 20 titles and continues half-watched ones where you left off. Missing files turn red and are skipped. Only the host can drag entries to reorder or edit them; everyone else sees the list.
+To line up what plays next, use **Queue unwatched** on a show's page, the queue button beside an episode, or **Add to the Watch Party queue** on a movie's page, then click **Start Party** on the `Active Watch Party` banner to play from the queue (or pick up where you stopped). The queue holds up to 20 titles and continues half-watched ones where you left off. Missing files turn red and are skipped. Only the host can drag entries to reorder or edit them; everyone else sees the list.
 
 ![The queue above the chat: a watched episode, the one playing highlighted, and four titles waiting](docs/media/watch-party-queue.png)
 

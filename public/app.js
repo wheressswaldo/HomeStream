@@ -1181,13 +1181,20 @@
     if (!i) return '';
     const art = i.art ? ` style="background-image:url('${esc(cardBackdrop(i.art))}')"` : '';
     const what = i.hasContent ? `${esc(i.title)}${i.sub ? ` <small>${esc(i.sub)}</small>` : ''}` : 'Waiting room: nothing playing yet';
+    const ready = i.mine && !!queueStartTarget();
+    const actions = i.mine
+      ? `<div class="pc-actions"><button class="btn btn-play" id="party-start"${ready ? '' : ' disabled'} title="${ready ? 'Start playing the Watch Party queue' : 'Add titles to the queue first'}">${ICON_PLAY}Start Party</button><button class="btn btn-ghost" id="party-join">Manage</button></div>`
+      : '<button class="btn btn-play" id="party-join">Join</button>';
     return `<section class="row party-row"><h2>Active Watch Party</h2><div class="party-card"><div class="pc-art${i.art ? '' : ' no-art'}"${art}></div>
       <div class="pc-info"><b>${what}</b><span>${i.mine ? 'You are hosting' : `Hosted by ${esc(i.host)}`} · <span id="party-count">${i.watching} watching</span></span></div>
-      <button class="btn btn-play" id="party-join">${i.mine ? 'Manage' : 'Join'}</button></div></section>`;
+      ${actions}</div></section>`;
   }
   function wirePartyRow() {
+    const s = $('#party-start');
+    if (s) s.onclick = () => startPartyQueue();
     const b = $('#party-join');
     if (b) b.onclick = () => (WP.info && WP.info.mine ? openParty() : joinParty());
+    updatePartyStart();
   }
   function joinParty() { location.href = '/party'; }
 
@@ -1249,6 +1256,7 @@
     if (WP.es) { try { WP.es.close(); } catch { /* */ } WP.es = null; }
     WP.esOpen = false; WP.state = null;
     chat.clear(); chat.hide();
+    updatePartyStart();
   }
   async function pollHost() {
     if (!WP.token) return;
@@ -1283,6 +1291,26 @@
   const ICON_QUEUE = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M4 6h16M4 12h9M4 18h9M18 12v8M14 16h8"/></svg>';
   const partyQueue = () => (hosting() && WP.state && WP.state.queue) || [];
   const queuedNext = () => HSSubs.queueNext(partyQueue());
+  const queueStartTarget = () => HSSubs.queueStart(partyQueue(), WP.state && WP.state.queueLast, WP.state && WP.state.queueResume);
+  function updatePartyStart() {
+    const b = $('#party-start');
+    if (!b) return;
+    const ready = !!queueStartTarget();
+    b.disabled = !ready;
+    b.title = ready ? 'Start playing the Watch Party queue' : 'Add titles to the queue first';
+  }
+  let startingParty = false;
+  async function startPartyQueue() {
+    if (startingParty) return;
+    player.prime();
+    startingParty = true;
+    try {
+      for (let q = queueStartTarget(); q; q = queueStartTarget()) if (await playQueued(q)) return;
+    } finally {
+      startingParty = false;
+      updatePartyStart();
+    }
+  }
   /** The show's own next episode, unless the queue already played it: the two could take turns forever. */
   function nextEpisode() {
     const { next } = episodeContext(P.item, P.fileId);
@@ -1501,6 +1529,7 @@
   /** Who is here and what is queued, in the Watch Party screen. */
   function updateParty() {
     const d = WP.state;
+    updatePartyStart();
     if (!d) return;
     renderQueue($('#wp-queue'), d.queue);
     const people = $('#wp-people');

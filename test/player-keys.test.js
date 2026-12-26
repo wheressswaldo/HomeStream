@@ -6,7 +6,7 @@ const path = require('path');
 
 global.window = {};
 require('../public/subs-core.js');
-const { episodesToQueue, versionIds, queueNext, frameTime, readChoices, saveChoice, stepVolume, subsToRestore } = global.window.HSSubs;
+const { episodesToQueue, versionIds, queueNext, queueStart, frameTime, readChoices, saveChoice, stepVolume, subsToRestore } = global.window.HSSubs;
 
 test('volume keys move in 5% steps, stay within range, and only up unmutes', () => {
   const video = { volume: 0.98, muted: false };
@@ -361,6 +361,20 @@ test('the queue plays the entry below, watched or not, and passes over missing f
   const next = {};
   assert.equal(queueNext([watched, missing, next]), next); // the playing entry was removed
   assert.equal(queueNext([watched]), null);
+});
+
+test('Start Party picks the first entry, resumes where stopped, or advances past finished ones', () => {
+  const q = (id, more = {}) => ({ id, ...more });
+  assert.equal(queueStart([], 0, false), null);
+  const [a, b, c] = [q(1), q(2), q(3)];
+  assert.equal(queueStart([a, b], 0, false), a);
+  assert.equal(queueStart([q(1, { missing: true }), b], 0, false), b);
+  assert.equal(queueStart([a, b, c], 2, true), b); // stopped midway on #2 even though #1 is unwatched
+  assert.equal(queueStart([q(1, { watched: true }), q(2, { watched: true }), c], 2, false), c); // finished #2, added #3
+  assert.equal(queueStart([q(1, { watched: true }), q(2, { watched: true })], 2, false), null); // finished all
+  assert.equal(queueStart([a, q(2, { watched: true }), c], 2, false), c); // finished #2 with #1 unwatched: continues to #3
+  assert.equal(queueStart([q(1, { watched: true }), b], 1, true).id, 1); // stopped midway while rewatching #1
+  assert.equal(queueStart([a, q(2, { playing: true })], 0, false), null); // already playing
 });
 
 test('versions of an episode have its number and about its length', () => {

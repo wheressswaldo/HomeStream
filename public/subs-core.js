@@ -474,5 +474,18 @@
     const at = queue.findIndex((q) => q.playing);
     return (at < 0 ? queue.filter((q) => !q.watched) : queue.slice(at + 1)).find((q) => !q.missing) || null;
   }
-  window.HSSubs = { episodesToQueue, versionIds, queueNext, LANG_BASE, scriptOfLang, scriptOfCues, trackLangOf, langOrder, subLangs, vttCues, mergeVtt, subInfo, pickSubs, subsToRestore, singleOf, dualUrl, liftCues, fitVideo, placeCues, layoutVideo, observeLayout, applySubsScript, SCRIPT_CLASSES, APPLE_MEDIA, detectCaps, capsQuery, readChoices, saveChoice, showTrack, stepVolume, frameTime };
+  /** The entry "Start Party" opens: where the host stopped (or the next one if that finished or is missing), else the first
+   *  unwatched entry. Null when nothing can play or something is already playing. */
+  function queueStart(queue, lastId, resume) {
+    if (!queue || !queue.length || queue.some((q) => q.playing)) return null;
+    const at = lastId ? queue.findIndex((q) => q.id === lastId) : -1;
+    if (at >= 0) {
+      const cur = queue[at];
+      if ((resume || !cur.watched) && !cur.missing) return cur;
+      const after = queue.slice(at + 1).find((q) => !q.missing);
+      if (after) return after;
+    }
+    return queueNext(queue);
+  }
+  window.HSSubs = { episodesToQueue, versionIds, queueNext, queueStart, LANG_BASE, scriptOfLang, scriptOfCues, trackLangOf, langOrder, subLangs, vttCues, mergeVtt, subInfo, pickSubs, subsToRestore, singleOf, dualUrl, liftCues, fitVideo, placeCues, layoutVideo, observeLayout, applySubsScript, SCRIPT_CLASSES, APPLE_MEDIA, detectCaps, capsQuery, readChoices, saveChoice, showTrack, stepVolume, frameTime };
 })();

@@ -159,3 +159,19 @@ test('fixing a title and naming it back keeps later episodes with it', async () 
   await fix('Lantern', 2020);
   await fix('Harbor', 2020);
 });
+
+test('"06.5" comes between episodes 6 and 7, not as a second episode 6', () => {
+  const p = (name) => parse.parseMediaPath(path.join('/Media/Anime', name), '/Media/Anime').episode;
+  assert.equal(p('[G] Harbor - 06.5 [1080p][AA].mkv'), 6.5);
+  assert.equal(p('[G] Harbor - 06.5v2 [1080p].mkv'), 6.5);
+  assert.equal(p('[G] Harbor - 06 [1080p].mkv'), 6);
+  assert.equal(p('[G]_Harbor_-_06_[1080p].mkv'), 6);
+  assert.equal(p('Harbor - S01E06.5 - Fog (2).mkv'), 6.5);
+  assert.equal(p('Harbor.S01E06.5.Reasons.1080p.mkv'), 6);
+  const e = (name, airDate) => ({ name, airDate });
+  const item = { type: 'show', meta: { seasonsMeta: [{ number: 0, episodes: 2 }, { number: 1, episodes: 7 }] }, seasons: {
+    0: { episodes: { 1: e('Old recap', '2024-01-01'), 2: e('Fairy Tale', '2024-07-17') } }, 1: { episodes: { 6: e('Six', '2024-07-10'), 7: e('Seven', '2024-07-24') } } } };
+  assert.equal(Library.prototype.episodeMeta(item, {}, 1, 6.5).name, 'Fairy Tale');
+  const files = [{ parsed: { season: 1, episode: 6.5 } }];
+  assert.ok(Library.prototype.seasonsToFetch(item, files).has(0));
+});

@@ -76,7 +76,7 @@ Keyboard shortcuts in the player:
 | `M` | Mute or unmute |
 | `C` | Turn subtitles off or back on |
 | `F` | Toggle full screen |
-| `S` | Skip an intro |
+| `S` | Skip an intro or ending song |
 | `Esc` | Go back |
 
 ## Subtitles

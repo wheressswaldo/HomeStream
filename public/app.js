@@ -797,7 +797,7 @@
     const dur = (P.plan && P.plan.duration) || video.duration || 0;
     const skips = P.plan.skips || [];
     for (const s of skips) {
-      if ((s.kind === 'recap' || s.kind === 'opening') && t >= s.start && t < s.end - 1.5) {
+      if (s.kind !== 'ending' && t >= s.start && t < s.end - 1.5) {
         const id = `${s.kind}:${s.start}`;
         if (!P.skipDismissed.has(id)) return { id, kind: s.kind, label: s.label, end: s.end };
       }

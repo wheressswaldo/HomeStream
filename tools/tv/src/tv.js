@@ -1645,7 +1645,7 @@ function activeSkipAt(t) {
   const dur = P.duration || 0;
   for (let i = 0; i < skips.length; i++) {
     const s = skips[i];
-    if ((s.kind === 'recap' || s.kind === 'opening') && t >= s.start && t < s.end - 1.5) {
+    if (s.kind !== 'ending' && t >= s.start && t < s.end - 1.5) {
       const id = `${s.kind}:${s.start}`;
       if (!dis[id]) return { id, kind: s.kind, label: s.label, end: s.end };
     }

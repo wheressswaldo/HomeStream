@@ -1,6 +1,9 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { Jobs } = require('../lib/jobs');
 
 /** A running party re-wrap that started at part 0 `ago` seconds ago and has made parts up to `next` (parts of 9 s). */
@@ -32,4 +35,19 @@ test('parts asked for together do not restart the re-wrap past the first of them
   const { jobs, runs } = session(7, 2);
   await Promise.all([8, 9, 10, 11].map((i) => jobs.vodSegment('x', i, 300)));
   assert.deepEqual(runs, []);
+});
+
+test('the last piece is found when ffmpeg could not replace its list', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hs-list-'));
+  try {
+    const list = '#EXTM3U\n#EXTINF:6.0,\nr0-000000.m4s\n#EXTINF:6.0,\nr0-000001.m4s\n';
+    fs.writeFileSync(path.join(dir, 'run-0.m3u8'), list);
+    fs.writeFileSync(path.join(dir, 'run-0.m3u8.tmp'), `${list}#EXTINF:4.0,\nr0-000002.m4s\n#EXT-X-ENDLIST\n`);
+    const run = { at: 0, list: 'run-0.m3u8', stopped: false, base: null, cacheSig: '', cacheVal: null, proc: { exitCode: null } };
+    const s = { dir, vod: { kf: [0, 6, 12], f: { path: 'x.mkv' } } };
+    const ends = () => { const p = Jobs.prototype.copyPieces(s, run); return [p.list.map((x) => x.end), p.ended]; };
+    assert.deepEqual(ends(), [[6, 12], false]); // still running: the .tmp may be half written
+    run.proc.exitCode = 0;
+    assert.deepEqual(ends(), [[6, 12, 16], true]);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
